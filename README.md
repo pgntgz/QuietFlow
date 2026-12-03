@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3" /></a>
   <img src="https://img.shields.io/badge/Language-Kotlin-7F52FF.svg?logo=kotlin&logoColor=white" alt="Language: Kotlin" />
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84.svg?logo=android&logoColor=white" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Network-Offline-006874.svg" alt="Offline" />
+  <img src="https://img.shields.io/badge/Telemetry-Zero-006874.svg" alt="Zero Telemetry" />
 </p>
 
 ---
@@ -21,7 +21,7 @@
 ## 简介
 漫流一款开源的蓝牙耳机控制软件，它在尝试成为臃肿的蓝牙耳机控制软件们的开源替代品。
 
-漫流以GPL-3.0-or-later授权开放全部源代码，漫流的能实现只通过基本的蓝牙协议实现。作为自由软件漫流不含联网功能和多余的追踪器，漫流由此得以积其轻量化。
+漫流以GPL-3.0-or-later授权开放全部源代码，漫流的能实现只通过基本的蓝牙协议实现。作为自由软件漫流不含任何追踪器与广告（仅在需要时可选联网检查 GitHub 更新），漫流由此得以极致的轻量化。
 
 漫流目前支持的目标是漫步者，**目前定位来看他是一个不错的漫步者替代前端。**因为找到比较多的机器做测试，并且从结果上来说他们大多使用非专有的协议，比较有利于适配工作。
 

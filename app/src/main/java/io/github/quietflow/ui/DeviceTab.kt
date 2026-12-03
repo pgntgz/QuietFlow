@@ -56,6 +56,7 @@ import io.github.quietflow.protocol.DeviceProfileRegistry
 import io.github.quietflow.protocol.HeadsetState
 import io.github.quietflow.protocol.ShutdownTimer
 import io.github.quietflow.protocol.formatCountdownSeconds
+import io.github.quietflow.ui.components.MediaVolumeCard
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -63,6 +64,7 @@ import kotlin.math.roundToInt
 fun DeviceTab(
     state: HeadsetState,
     autoPrefs: AutomationPreferences,
+    mediaCard: (@Composable () -> Unit)? = null,
     onToggleControlLock: (Boolean) -> Unit,
     onSelectShutdownTimer: (ShutdownTimer) -> Unit,
     onChangePromptVolume: (Int) -> Unit,
@@ -122,6 +124,10 @@ fun DeviceTab(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            mediaCard?.invoke()
+
+            MediaVolumeCard()
+
             // Phone Control Lock (Anti-misoperation)
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
