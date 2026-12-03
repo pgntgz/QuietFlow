@@ -1,0 +1,72 @@
+package io.github.quietflow.ui.theme
+
+import android.content.SharedPreferences
+import androidx.compose.runtime.Immutable
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("跟随系统"),
+    LIGHT("浅色"),
+    DARK("深色"),
+}
+
+enum class ColorSeed(val label: String, val previewHex: Long) {
+    OCEAN("静谧青", 0xFF006874),
+    INDIGO("雾夜蓝", 0xFF395BA9),
+    FOREST("苔藓绿", 0xFF2E6B47),
+    CLAY("陶土暖", 0xFF8C4A27),
+    MONO("极简灰", 0xFF525860),
+}
+
+enum class TransitionStyle(val label: String) {
+    SLIDE("流畅翻页"),
+    FADE("轻盈淡入"),
+    NONE("关闭动画"),
+}
+
+@Immutable
+data class AppearancePreferences(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val colorSeed: ColorSeed = ColorSeed.OCEAN,
+    val pureBlackDark: Boolean = false,
+    val transitionStyle: TransitionStyle = TransitionStyle.SLIDE,
+    val swipeNavigationEnabled: Boolean = true,
+    val showAcousticField: Boolean = true,
+)
+
+object AppearanceStore {
+    private const val KEY_THEME_MODE = "appearance_theme_mode"
+    private const val KEY_DYNAMIC_COLOR = "appearance_dynamic_color"
+    private const val KEY_COLOR_SEED = "appearance_color_seed"
+    private const val KEY_PURE_BLACK = "appearance_pure_black"
+    private const val KEY_TRANSITION = "appearance_transition"
+    private const val KEY_SWIPE_NAV = "appearance_swipe_nav"
+    private const val KEY_ACOUSTIC_FIELD = "appearance_acoustic_field"
+
+    fun load(prefs: SharedPreferences): AppearancePreferences {
+        val themeName = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+        val seedName = prefs.getString(KEY_COLOR_SEED, ColorSeed.OCEAN.name)
+        val transName = prefs.getString(KEY_TRANSITION, TransitionStyle.SLIDE.name)
+        return AppearancePreferences(
+            themeMode = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.SYSTEM,
+            dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
+            colorSeed = ColorSeed.entries.firstOrNull { it.name == seedName } ?: ColorSeed.OCEAN,
+            pureBlackDark = prefs.getBoolean(KEY_PURE_BLACK, false),
+            transitionStyle = TransitionStyle.entries.firstOrNull { it.name == transName } ?: TransitionStyle.SLIDE,
+            swipeNavigationEnabled = prefs.getBoolean(KEY_SWIPE_NAV, true),
+            showAcousticField = prefs.getBoolean(KEY_ACOUSTIC_FIELD, true),
+        )
+    }
+
+    fun save(prefs: SharedPreferences, value: AppearancePreferences) {
+        prefs.edit()
+            .putString(KEY_THEME_MODE, value.themeMode.name)
+            .putBoolean(KEY_DYNAMIC_COLOR, value.dynamicColor)
+            .putString(KEY_COLOR_SEED, value.colorSeed.name)
+            .putBoolean(KEY_PURE_BLACK, value.pureBlackDark)
+            .putString(KEY_TRANSITION, value.transitionStyle.name)
+            .putBoolean(KEY_SWIPE_NAV, value.swipeNavigationEnabled)
+            .putBoolean(KEY_ACOUSTIC_FIELD, value.showAcousticField)
+            .apply()
+    }
+}
