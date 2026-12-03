@@ -3,4 +3,5 @@
     <string name="tile_noise_mode">耳机降噪</string>
     <string name="notif_channel_name">耳机常驻控制</string>
     <string name="notif_channel_desc">在通知栏显示耳机状态与模式切换</string>
+    <string name="media_listener_label">漫流媒体状态同步</string>
 </resources>

@@ -102,6 +102,8 @@ fun AudioTab(
     ackEvents: SharedFlow<AckEvent>?,
     hasBluetoothPermission: Boolean,
     hasNotificationPermission: Boolean,
+    topMediaCard: (@Composable () -> Unit)? = null,
+    bottomMediaCard: (@Composable () -> Unit)? = null,
     onRequestPermissions: () -> Unit,
     onReconnect: () -> Unit,
     onSelectNoiseMode: (NoiseControlMode) -> Unit,
@@ -166,6 +168,8 @@ fun AudioTab(
                 )
             }
 
+            topMediaCard?.invoke()
+
             val activeProfile = remember(state.activeProfileId) {
                 DeviceProfileRegistry.byId(state.activeProfileId)
             }
@@ -218,6 +222,8 @@ fun AudioTab(
                     onOpenLatencyLab()
                 },
             )
+
+            bottomMediaCard?.invoke()
 
             Spacer(modifier = Modifier.height(12.dp))
         }

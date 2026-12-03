@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,9 +22,14 @@ import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,7 +57,9 @@ import io.github.quietflow.protocol.DeviceCapability
 import io.github.quietflow.protocol.HeadsetState
 import io.github.quietflow.service.NotificationPreferences
 import io.github.quietflow.ui.theme.AppearancePreferences
+import io.github.quietflow.ui.theme.MediaWidgetPosition
 import io.github.quietflow.ui.theme.ThemeMode
+import io.github.quietflow.update.UpdateCheckStatus
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,9 +67,13 @@ fun SettingsTab(
     state: HeadsetState,
     appearance: AppearancePreferences,
     notifPrefs: NotificationPreferences,
+    hasMediaListenerAccess: Boolean,
+    updateStatus: UpdateCheckStatus,
     onUpdateAppearance: ((AppearancePreferences) -> AppearancePreferences) -> Unit,
     onToggleNotificationEnabled: (Boolean) -> Unit,
     onToggleControlLock: (Boolean) -> Unit,
+    onOpenMediaListenerSettings: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenNotification: () -> Unit,
     onOpenAutomation: () -> Unit,
@@ -226,7 +238,115 @@ fun SettingsTab(
                 }
             }
 
-            // Section 2: Detailed Configuration
+            // Section 2: Media Control Widget Placement
+            val mediaWidgetEnabled = appearance.mediaWidgetPosition != MediaWidgetPosition.OFF
+            val placementOptions = listOf(
+                MediaWidgetPosition.AUDIO_TOP,
+                MediaWidgetPosition.AUDIO_BOTTOM,
+                MediaWidgetPosition.DEVICE_TOP,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "媒体播控",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "主页媒体控制卡片",
+                            subtitle = if (mediaWidgetEnabled) {
+                                "当前显示在${appearance.mediaWidgetPosition.label}"
+                            } else {
+                                "已关闭"
+                            },
+                            checked = mediaWidgetEnabled,
+                            onCheckedChange = { enabled ->
+                                performTick()
+                                onUpdateAppearance { cur ->
+                                    if (enabled) {
+                                        val target = cur.lastEnabledMediaWidgetPosition
+                                            .takeIf { it != MediaWidgetPosition.OFF }
+                                            ?: MediaWidgetPosition.DEVICE_TOP
+                                        cur.copy(mediaWidgetPosition = target)
+                                    } else {
+                                        val remembered = cur.mediaWidgetPosition
+                                            .takeIf { it != MediaWidgetPosition.OFF }
+                                            ?: cur.lastEnabledMediaWidgetPosition
+                                        cur.copy(
+                                            mediaWidgetPosition = MediaWidgetPosition.OFF,
+                                            lastEnabledMediaWidgetPosition = remembered,
+                                        )
+                                    }
+                                }
+                            },
+                        )
+
+                        if (mediaWidgetEnabled) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "显示位置",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                    placementOptions.forEachIndexed { idx, pos ->
+                                        SegmentedButton(
+                                            selected = appearance.mediaWidgetPosition == pos,
+                                            onClick = {
+                                                performTick()
+                                                onUpdateAppearance {
+                                                    it.copy(
+                                                        mediaWidgetPosition = pos,
+                                                        lastEnabledMediaWidgetPosition = pos,
+                                                    )
+                                                }
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = idx,
+                                                count = placementOptions.size,
+                                            ),
+                                            label = { Text(pos.label, maxLines = 1) },
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (!hasMediaListenerAccess) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                )
+                                SettingsListRow(
+                                    icon = Icons.Rounded.NotificationsNone,
+                                    title = "授权通知使用权",
+                                    subtitle = "开启后可在卡片上显示专辑封面、歌名与进度条",
+                                    onClick = {
+                                        performTick()
+                                        onOpenMediaListenerSettings()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section 3: Detailed Configuration
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "详细配置",
@@ -292,21 +412,98 @@ fun SettingsTab(
                 }
             }
 
-            // Section 3: Compact About Entry
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                SettingsListRow(
-                    icon = Icons.Rounded.Info,
-                    title = "关于${AppMeta.APP_NAME}",
-                    subtitle = "v${AppMeta.VERSION_NAME} · ${AppMeta.LICENSE_NAME}",
-                    onClick = {
-                        performTick()
-                        onOpenAbout()
-                    },
+            // Section 4: App Updates & About
+            val updateSubtitle = when (updateStatus) {
+                UpdateCheckStatus.Idle -> "当前版本 v${AppMeta.VERSION_NAME}"
+                UpdateCheckStatus.Checking -> "正在从 GitHub 检查更新…"
+                is UpdateCheckStatus.UpToDate -> "已是最新版本 (${updateStatus.latestTag})"
+                is UpdateCheckStatus.UpdateAvailable -> "发现新版本 ${updateStatus.info.tagName}"
+                is UpdateCheckStatus.Error -> "检查失败：${updateStatus.message}"
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "更新与关于",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        SettingsSwitchRow(
+                            icon = Icons.Rounded.Update,
+                            title = "启动时自动检查更新",
+                            subtitle = "关闭后仅在手动点击检查更新时联网查询",
+                            checked = appearance.autoUpdateCheckEnabled,
+                            onCheckedChange = { checked ->
+                                performTick()
+                                onUpdateAppearance { it.copy(autoUpdateCheckEnabled = checked) }
+                            },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        )
+                        ListItem(
+                            modifier = Modifier.clickable(
+                                enabled = updateStatus !is UpdateCheckStatus.Checking,
+                            ) {
+                                performTick()
+                                onCheckUpdate()
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            headlineContent = { Text(text = "检查更新", style = MaterialTheme.typography.bodyLarge) },
+                            supportingContent = {
+                                Text(
+                                    text = updateSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (updateStatus is UpdateCheckStatus.UpdateAvailable) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                )
+                            },
+                            trailingContent = {
+                                if (updateStatus is UpdateCheckStatus.Checking) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        )
+                        SettingsListRow(
+                            icon = Icons.Rounded.Info,
+                            title = "关于${AppMeta.APP_NAME}",
+                            subtitle = "v${AppMeta.VERSION_NAME} · ${AppMeta.LICENSE_NAME}",
+                            onClick = {
+                                performTick()
+                                onOpenAbout()
+                            },
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

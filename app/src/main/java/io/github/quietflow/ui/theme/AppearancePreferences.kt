@@ -23,6 +23,13 @@ enum class TransitionStyle(val label: String) {
     NONE("关闭动画"),
 }
 
+enum class MediaWidgetPosition(val label: String) {
+    OFF("关闭"),
+    AUDIO_TOP("音频页顶部"),
+    AUDIO_BOTTOM("音频页底部"),
+    DEVICE_TOP("设备页顶部"),
+}
+
 @Immutable
 data class AppearancePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -32,6 +39,9 @@ data class AppearancePreferences(
     val transitionStyle: TransitionStyle = TransitionStyle.SLIDE,
     val swipeNavigationEnabled: Boolean = true,
     val showAcousticField: Boolean = true,
+    val mediaWidgetPosition: MediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+    val lastEnabledMediaWidgetPosition: MediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+    val autoUpdateCheckEnabled: Boolean = true,
 )
 
 object AppearanceStore {
@@ -42,11 +52,23 @@ object AppearanceStore {
     private const val KEY_TRANSITION = "appearance_transition"
     private const val KEY_SWIPE_NAV = "appearance_swipe_nav"
     private const val KEY_ACOUSTIC_FIELD = "appearance_acoustic_field"
+    private const val KEY_MEDIA_WIDGET_POS = "appearance_media_widget_pos"
+    private const val KEY_LAST_MEDIA_WIDGET_POS = "appearance_last_media_widget_pos"
+    private const val KEY_AUTO_UPDATE_CHECK = "appearance_auto_update_check"
 
     fun load(prefs: SharedPreferences): AppearancePreferences {
         val themeName = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
         val seedName = prefs.getString(KEY_COLOR_SEED, ColorSeed.OCEAN.name)
         val transName = prefs.getString(KEY_TRANSITION, TransitionStyle.SLIDE.name)
+        val mediaPosName = prefs.getString(KEY_MEDIA_WIDGET_POS, MediaWidgetPosition.DEVICE_TOP.name)
+        val lastMediaPosName = prefs.getString(KEY_LAST_MEDIA_WIDGET_POS, MediaWidgetPosition.DEVICE_TOP.name)
+
+        val mediaPos = MediaWidgetPosition.entries.firstOrNull { it.name == mediaPosName }
+            ?: MediaWidgetPosition.DEVICE_TOP
+        val lastMediaPos = MediaWidgetPosition.entries
+            .firstOrNull { it.name == lastMediaPosName && it != MediaWidgetPosition.OFF }
+            ?: MediaWidgetPosition.DEVICE_TOP
+
         return AppearancePreferences(
             themeMode = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.SYSTEM,
             dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true),
@@ -55,10 +77,20 @@ object AppearanceStore {
             transitionStyle = TransitionStyle.entries.firstOrNull { it.name == transName } ?: TransitionStyle.SLIDE,
             swipeNavigationEnabled = prefs.getBoolean(KEY_SWIPE_NAV, true),
             showAcousticField = prefs.getBoolean(KEY_ACOUSTIC_FIELD, true),
+            mediaWidgetPosition = mediaPos,
+            lastEnabledMediaWidgetPosition = lastMediaPos,
+            autoUpdateCheckEnabled = prefs.getBoolean(KEY_AUTO_UPDATE_CHECK, true),
         )
     }
 
     fun save(prefs: SharedPreferences, value: AppearancePreferences) {
+        val safeLast = if (value.mediaWidgetPosition != MediaWidgetPosition.OFF) {
+            value.mediaWidgetPosition
+        } else if (value.lastEnabledMediaWidgetPosition != MediaWidgetPosition.OFF) {
+            value.lastEnabledMediaWidgetPosition
+        } else {
+            MediaWidgetPosition.DEVICE_TOP
+        }
         prefs.edit()
             .putString(KEY_THEME_MODE, value.themeMode.name)
             .putBoolean(KEY_DYNAMIC_COLOR, value.dynamicColor)
@@ -67,6 +99,9 @@ object AppearanceStore {
             .putString(KEY_TRANSITION, value.transitionStyle.name)
             .putBoolean(KEY_SWIPE_NAV, value.swipeNavigationEnabled)
             .putBoolean(KEY_ACOUSTIC_FIELD, value.showAcousticField)
+            .putString(KEY_MEDIA_WIDGET_POS, value.mediaWidgetPosition.name)
+            .putString(KEY_LAST_MEDIA_WIDGET_POS, safeLast.name)
+            .putBoolean(KEY_AUTO_UPDATE_CHECK, value.autoUpdateCheckEnabled)
             .apply()
     }
 }

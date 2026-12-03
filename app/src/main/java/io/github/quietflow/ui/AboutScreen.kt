@@ -37,12 +37,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -87,6 +90,7 @@ import io.github.quietflow.R
 import io.github.quietflow.protocol.HeadsetState
 import io.github.quietflow.ui.components.GenericCompatibilityDialog
 import io.github.quietflow.ui.theme.TransitionStyle
+import io.github.quietflow.update.UpdateCheckStatus
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -104,6 +108,8 @@ private val RAINBOW_STRIPES = listOf(
 fun AboutScreen(
     state: HeadsetState,
     transitionStyle: TransitionStyle,
+    updateStatus: UpdateCheckStatus,
+    onCheckUpdate: () -> Unit,
     onBack: () -> Unit,
     onShareProbeReport: () -> Unit,
     onOpenAdapters: () -> Unit,
@@ -255,7 +261,7 @@ fun AboutScreen(
 
                         Text(
                             text = "开源、零追踪、无妥协的 Material Design 3 独立漫步者蓝牙耳机控制客户端。" +
-                                "仅通过基础蓝牙协议直连实现，不含联网功能与追踪器，提供与原生 Android 一致的设计语言和触感反馈。",
+                                "仅通过基础蓝牙协议直连实现，零追踪与广告，仅在需要时可选连接 GitHub 检查更新，提供与原生 Android 一致的设计语言和触感反馈。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -298,7 +304,7 @@ fun AboutScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "自由软件，可自由运行、学习、修改与再分发。",
+                                text = "help your neighbors！",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -338,38 +344,92 @@ fun AboutScreen(
                 }
             }
 
-            // Community & Adaptation
+            // Updates, Community & Adaptation
+            val updateSubtitle = when (updateStatus) {
+                UpdateCheckStatus.Idle -> "当前版本 v${AppMeta.VERSION_NAME}，点击检查 GitHub 新版本"
+                UpdateCheckStatus.Checking -> "正在从 GitHub 检查更新…"
+                is UpdateCheckStatus.UpToDate -> "已是最新版本 (${updateStatus.latestTag})"
+                is UpdateCheckStatus.UpdateAvailable -> "发现新版本 ${updateStatus.info.tagName}"
+                is UpdateCheckStatus.Error -> "检查失败：${updateStatus.message}"
+            }
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                ListItem(
-                    modifier = Modifier.clickable {
-                        performTick()
-                        onShareProbeReport()
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.Rounded.UploadFile,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    headlineContent = { Text("导出脱敏适配报告") },
-                    supportingContent = { Text("附带机型特征与响应帧，帮助兼容更多耳机") },
-                    trailingContent = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
+                Column {
+                    ListItem(
+                        modifier = Modifier.clickable(
+                            enabled = updateStatus !is UpdateCheckStatus.Checking,
+                        ) {
+                            performTick()
+                            onCheckUpdate()
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        headlineContent = { Text("检查更新") },
+                        supportingContent = {
+                            Text(
+                                text = updateSubtitle,
+                                color = if (updateStatus is UpdateCheckStatus.UpdateAvailable) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        },
+                        trailingContent = {
+                            if (updateStatus is UpdateCheckStatus.Checking) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                    ListItem(
+                        modifier = Modifier.clickable {
+                            performTick()
+                            onShareProbeReport()
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        headlineContent = { Text("导出脱敏适配报告") },
+                        supportingContent = { Text("附带机型特征与响应帧，帮助兼容更多耳机") },
+                        trailingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                    )
+                }
             }
 
-            // Contact links in user's exact priority: GitHub -> Matrix -> Discord -> Email -> Blog
+            // Contact links in user's exact priority: Project Repo -> Issues -> Matrix -> Discord -> Email -> Blog
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "维护与联系",
@@ -385,9 +445,19 @@ fun AboutScreen(
                     Column {
                         CompactLinkRow(
                             icon = Icons.Rounded.Code,
-                            title = "GitHub",
-                            subtitle = "github.com/pgntgz",
+                            title = "源码仓库",
+                            subtitle = "pgntgz/QuietFlow",
                             onClick = { openUrl(AppMeta.GITHUB_URL) },
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        )
+                        CompactLinkRow(
+                            icon = Icons.Rounded.BugReport,
+                            title = "问题反馈",
+                            subtitle = "GitHub Issues",
+                            onClick = { openUrl(AppMeta.REPO_ISSUES_URL) },
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),

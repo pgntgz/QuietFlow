@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
@@ -31,13 +32,19 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -45,13 +52,16 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -67,9 +77,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.quietflow.automation.AutomationPreferences
+import io.github.quietflow.media.MediaControlBridge
+import io.github.quietflow.media.hasNotificationListenerAccess
+import io.github.quietflow.media.openNotificationListenerSettings
+import io.github.quietflow.media.resolveOutputLabel
 import io.github.quietflow.protocol.AggressiveLatencyOptions
 import io.github.quietflow.protocol.ConnectionStatus
 import io.github.quietflow.protocol.HeadsetState
@@ -85,11 +103,17 @@ import io.github.quietflow.ui.LatencyLabScreen
 import io.github.quietflow.ui.NotificationSettingsScreen
 import io.github.quietflow.ui.SettingsTab
 import io.github.quietflow.ui.SubRoute
+import io.github.quietflow.ui.components.AospMediaControlCard
 import io.github.quietflow.ui.components.GenericCompatibilityDialog
 import io.github.quietflow.ui.theme.AppearancePreferences
+import io.github.quietflow.ui.theme.MediaWidgetPosition
 import io.github.quietflow.ui.theme.QuietFlowTheme
 import io.github.quietflow.ui.theme.TransitionStyle
 import io.github.quietflow.ui.theme.isEffectiveDarkTheme
+import io.github.quietflow.update.ReleaseUpdateInfo
+import io.github.quietflow.update.UpdateCheckStatus
+import io.github.quietflow.update.UpdateChecker
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -162,6 +186,91 @@ class MainActivity : ComponentActivity() {
                 var activeSubRoute by remember { mutableStateOf<SubRoute?>(null) }
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { MainTab.entries.size })
                 val scope = rememberCoroutineScope()
+                val lifecycleOwner = LocalLifecycleOwner.current
+
+                // Progressive-enhancement AOSP media session bridge (active only when visible & enabled)
+                val mediaBridge = remember(this@MainActivity, scope) {
+                    MediaControlBridge(this@MainActivity, scope)
+                }
+                var hasMediaListenerAccess by remember {
+                    mutableStateOf(hasNotificationListenerAccess(this@MainActivity))
+                }
+                val mediaWidgetEnabled = appearance.mediaWidgetPosition != MediaWidgetPosition.OFF
+
+                DisposableEffect(lifecycleOwner, mediaWidgetEnabled, mediaBridge) {
+                    val isStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                    if (mediaWidgetEnabled && isStarted) {
+                        hasMediaListenerAccess = hasNotificationListenerAccess(this@MainActivity)
+                        mediaBridge.start()
+                    } else if (!mediaWidgetEnabled) {
+                        mediaBridge.stop()
+                    }
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                                hasMediaListenerAccess = hasNotificationListenerAccess(this@MainActivity)
+                                if (mediaWidgetEnabled) {
+                                    mediaBridge.refreshAccessAndSessions()
+                                }
+                            }
+                            Lifecycle.Event.ON_STOP -> {
+                                mediaBridge.stop()
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+                DisposableEffect(mediaBridge) {
+                    onDispose { mediaBridge.stop() }
+                }
+
+                // Auto & manual GitHub Releases update check state
+                var updateStatus by remember { mutableStateOf<UpdateCheckStatus>(UpdateCheckStatus.Idle) }
+                var pendingUpdateDialog by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+                var autoCheckedThisLaunch by remember { mutableStateOf(false) }
+
+                val runManualUpdateCheck: () -> Unit = {
+                    if (updateStatus !is UpdateCheckStatus.Checking) {
+                        updateStatus = UpdateCheckStatus.Checking
+                        scope.launch {
+                            runCatching { UpdateChecker.checkLatestRelease() }
+                                .onSuccess { info ->
+                                    if (info.hasUpdate) {
+                                        updateStatus = UpdateCheckStatus.UpdateAvailable(info)
+                                        pendingUpdateDialog = info
+                                    } else {
+                                        updateStatus = UpdateCheckStatus.UpToDate(info.tagName)
+                                    }
+                                }
+                                .onFailure { err ->
+                                    updateStatus = UpdateCheckStatus.Error(
+                                        err.message?.take(48) ?: "网络不可用",
+                                    )
+                                }
+                        }
+                    }
+                }
+
+                LaunchedEffect(activeService, appearance.autoUpdateCheckEnabled) {
+                    if (activeService == null || !appearance.autoUpdateCheckEnabled || autoCheckedThisLaunch) {
+                        return@LaunchedEffect
+                    }
+                    autoCheckedThisLaunch = true
+                    delay(1200L)
+                    runCatching { UpdateChecker.checkLatestRelease() }
+                        .onSuccess { info ->
+                            if (info.hasUpdate) {
+                                updateStatus = UpdateCheckStatus.UpdateAvailable(info)
+                                pendingUpdateDialog = info
+                            } else {
+                                updateStatus = UpdateCheckStatus.UpToDate(info.tagName)
+                            }
+                        }
+                }
 
                 BackHandler(enabled = activeSubRoute != null || pagerState.currentPage != 0) {
                     if (activeSubRoute != null) {
@@ -238,12 +347,35 @@ class MainActivity : ComponentActivity() {
                                 MainTab.AUDIO -> {
                                     val headsetState by activeService?.headsetState?.collectAsState()
                                         ?: remember { mutableStateOf(HeadsetState()) }
+                                    val showTopMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.AUDIO_TOP
+                                    val showBottomMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.AUDIO_BOTTOM
+                                    val mediaCardComposable: @Composable () -> Unit = {
+                                        val mediaSnapshot by mediaBridge.snapshot.collectAsState()
+                                        val (outputLabel, isHeadsetOut) = resolveOutputLabel(
+                                            this@MainActivity,
+                                            headsetState,
+                                        )
+                                        AospMediaControlCard(
+                                            snapshot = mediaSnapshot,
+                                            outputLabel = outputLabel,
+                                            isHeadsetOutput = isHeadsetOut,
+                                            onPlayPause = mediaBridge::playPause,
+                                            onSkipNext = mediaBridge::skipToNext,
+                                            onSkipPrevious = mediaBridge::skipToPrevious,
+                                            onSeekTo = mediaBridge::seekTo,
+                                            onGrantNotificationAccess = {
+                                                openNotificationListenerSettings(this@MainActivity)
+                                            },
+                                        )
+                                    }
                                     AudioTab(
                                         state = headsetState,
                                         showAcousticField = appearance.showAcousticField,
                                         ackEvents = activeService?.ackEvents,
                                         hasBluetoothPermission = hasBtPermission,
                                         hasNotificationPermission = hasNotifPermission,
+                                        topMediaCard = if (showTopMedia) mediaCardComposable else null,
+                                        bottomMediaCard = if (showBottomMedia) mediaCardComposable else null,
                                         onRequestPermissions = ::requestMissingPermissions,
                                         onReconnect = {
                                             HeadsetService.start(this@MainActivity)
@@ -262,9 +394,34 @@ class MainActivity : ComponentActivity() {
                                         ?: remember { mutableStateOf(HeadsetState()) }
                                     val autoPrefs by activeService?.autoPrefs?.collectAsState()
                                         ?: remember { mutableStateOf(AutomationPreferences()) }
+                                    val showDeviceMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.DEVICE_TOP
+                                    val deviceMediaCard: (@Composable () -> Unit)? = if (showDeviceMedia) {
+                                        {
+                                            val mediaSnapshot by mediaBridge.snapshot.collectAsState()
+                                            val (outputLabel, isHeadsetOut) = resolveOutputLabel(
+                                                this@MainActivity,
+                                                headsetState,
+                                            )
+                                            AospMediaControlCard(
+                                                snapshot = mediaSnapshot,
+                                                outputLabel = outputLabel,
+                                                isHeadsetOutput = isHeadsetOut,
+                                                onPlayPause = mediaBridge::playPause,
+                                                onSkipNext = mediaBridge::skipToNext,
+                                                onSkipPrevious = mediaBridge::skipToPrevious,
+                                                onSeekTo = mediaBridge::seekTo,
+                                                onGrantNotificationAccess = {
+                                                    openNotificationListenerSettings(this@MainActivity)
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
                                     DeviceTab(
                                         state = headsetState,
                                         autoPrefs = autoPrefs,
+                                        mediaCard = deviceMediaCard,
                                         onToggleControlLock = { activeService?.setControlLockEnabled(it) },
                                         onSelectShutdownTimer = { activeService?.setShutdownTimer(it) },
                                         onChangePromptVolume = { activeService?.setPromptVolume(it) },
@@ -282,9 +439,15 @@ class MainActivity : ComponentActivity() {
                                         state = headsetState,
                                         appearance = appearance,
                                         notifPrefs = notifPrefs,
+                                        hasMediaListenerAccess = hasMediaListenerAccess,
+                                        updateStatus = updateStatus,
                                         onUpdateAppearance = { activeService?.updateAppearancePrefs(it) },
                                         onToggleNotificationEnabled = { activeService?.setNotificationEnabled(it) },
                                         onToggleControlLock = { activeService?.setControlLockEnabled(it) },
+                                        onOpenMediaListenerSettings = {
+                                            openNotificationListenerSettings(this@MainActivity)
+                                        },
+                                        onCheckUpdate = runManualUpdateCheck,
                                         onOpenAppearance = { activeSubRoute = SubRoute.APPEARANCE },
                                         onOpenNotification = { activeSubRoute = SubRoute.NOTIFICATION },
                                         onOpenAutomation = { activeSubRoute = SubRoute.AUTOMATION },
@@ -403,6 +566,8 @@ class MainActivity : ComponentActivity() {
                             SubRoute.ABOUT -> AboutScreen(
                                 state = headsetState,
                                 transitionStyle = appearance.transitionStyle,
+                                updateStatus = updateStatus,
+                                onCheckUpdate = runManualUpdateCheck,
                                 onBack = { activeSubRoute = null },
                                 onShareProbeReport = {
                                     activeService?.let { svc ->
@@ -427,6 +592,18 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                     )
+
+                    pendingUpdateDialog?.let { info ->
+                        UpdateAvailableDialog(
+                            info = info,
+                            onDismiss = { pendingUpdateDialog = null },
+                            onOpenUrl = { url ->
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -584,4 +761,62 @@ private fun MainBottomBar(
             )
         }
     }
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+    info: ReleaseUpdateInfo,
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("发现新版本 ${info.tagName}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = "当前版本 v${AppMeta.VERSION_NAME} → 最新版本 ${info.tagName}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (info.releaseNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = info.releaseNotes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("稍后再说")
+            }
+        },
+        confirmButton = {
+            val apkUrl = info.apkDownloadUrl
+            if (apkUrl != null) {
+                TextButton(
+                    onClick = {
+                        onOpenUrl(apkUrl)
+                        onDismiss()
+                    },
+                ) {
+                    Text("下载 APK")
+                }
+            }
+            TextButton(
+                onClick = {
+                    onOpenUrl(info.htmlUrl)
+                    onDismiss()
+                },
+            ) {
+                Text("查看发布页")
+            }
+        },
+    )
 }
