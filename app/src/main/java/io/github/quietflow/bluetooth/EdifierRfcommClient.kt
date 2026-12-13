@@ -600,6 +600,19 @@ class EdifierRfcommClient(
         return sendUserCommandWithRetry(cmd, bytes)
     }
 
+    suspend fun enterPairingMode(): Boolean {
+        if (!isConnected()) return false
+        syncJob?.cancel()
+        val (cmd, bytes) = activeProfile.encodeEnterPairingMode()
+        DiagLogger.log("BT", "Sending enterPairingMode cmd=0x%02X".format(cmd))
+        val ok = sendRaw(cmd, bytes)
+        if (ok) {
+            delay(180L)
+            disconnect("耳机已进入蓝牙配对模式")
+        }
+        return ok
+    }
+
     private suspend fun sendUserCommandWithRetry(cmd: Int, frameBytes: ByteArray): Boolean {
         if (!isConnected() && !connectIfNeeded()) return false
         val acked = sendAndWaitAck(cmd, frameBytes, timeoutMs = USER_CMD_ACK_TIMEOUT_MS)

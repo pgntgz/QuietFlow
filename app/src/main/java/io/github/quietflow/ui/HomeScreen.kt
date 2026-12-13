@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,9 +27,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Air
@@ -37,27 +37,35 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.NoiseControlOff
 import androidx.compose.material.icons.rounded.Air
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NoiseControlOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -82,6 +90,12 @@ import io.github.quietflow.protocol.EqPreset
 import io.github.quietflow.protocol.HeadsetState
 import io.github.quietflow.protocol.NoiseControlMode
 import io.github.quietflow.ui.components.EarbudHeroGraphic
+import io.github.quietflow.ui.layout.CardSize
+import io.github.quietflow.ui.layout.DashboardModuleId
+import io.github.quietflow.ui.layout.ModulePlacement
+import io.github.quietflow.ui.layout.bentoDashboardItems
+import io.github.quietflow.ui.theme.ControlOptionStyle
+import io.github.quietflow.util.HapticHelper
 import kotlinx.coroutines.flow.SharedFlow
 import kotlin.math.roundToInt
 
@@ -99,11 +113,19 @@ enum class SubRoute {
 fun AudioTab(
     state: HeadsetState,
     showAcousticField: Boolean,
+    controlOptionStyle: ControlOptionStyle,
     ackEvents: SharedFlow<AckEvent>?,
     hasBluetoothPermission: Boolean,
     hasNotificationPermission: Boolean,
-    topMediaCard: (@Composable () -> Unit)? = null,
-    bottomMediaCard: (@Composable () -> Unit)? = null,
+    modules: List<ModulePlacement>,
+    editMode: Boolean,
+    onToggleEditMode: () -> Unit,
+    onResetLayout: () -> Unit,
+    onMoveModule: (DashboardModuleId, Int) -> Unit,
+    onCycleModuleSize: (DashboardModuleId) -> Unit,
+    onToggleModuleVisible: (DashboardModuleId) -> Unit,
+    onTransferMediaToDevice: () -> Unit,
+    mediaCard: @Composable (CardSize) -> Unit,
     onRequestPermissions: () -> Unit,
     onReconnect: () -> Unit,
     onSelectNoiseMode: (NoiseControlMode) -> Unit,
@@ -112,6 +134,7 @@ fun AudioTab(
     onToggleGameMode: (Boolean) -> Unit,
     onOpenLatencyLab: () -> Unit,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val view = LocalView.current
 
     LaunchedEffect(ackEvents) {
@@ -123,11 +146,7 @@ fun AudioTab(
     }
 
     val performTick = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            view.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK)
-        } else {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
+        HapticHelper.tick(context, view)
     }
 
     Scaffold(
@@ -149,83 +168,121 @@ fun AudioTab(
                         ConnectionStatusSubtitle(state = state)
                     }
                 },
+                actions = {
+                    if (editMode) {
+                        TextButton(onClick = {
+                            HapticHelper.heavyClick(context, view)
+                            onResetLayout()
+                        }) {
+                            Text("恢复默认")
+                        }
+                    }
+                    IconButton(onClick = {
+                        HapticHelper.click(context, view)
+                        onToggleEditMode()
+                    }) {
+                        Icon(
+                            imageVector = if (editMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                            contentDescription = if (editMode) "完成" else "编辑布局",
+                        )
+                    }
+                },
             )
         },
     ) { innerPadding ->
-        Column(
+        val activeProfile = remember(state.activeProfileId) {
+            DeviceProfileRegistry.byId(state.activeProfileId)
+        }
+
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (!hasBluetoothPermission || !hasNotificationPermission) {
-                PermissionBannerCard(
-                    missingBluetooth = !hasBluetoothPermission,
-                    missingNotification = !hasNotificationPermission,
-                    onRequest = onRequestPermissions,
-                )
+                item(key = "permission_banner") {
+                    PermissionBannerCard(
+                        missingBluetooth = !hasBluetoothPermission,
+                        missingNotification = !hasNotificationPermission,
+                        onRequest = onRequestPermissions,
+                    )
+                }
             }
 
-            topMediaCard?.invoke()
-
-            val activeProfile = remember(state.activeProfileId) {
-                DeviceProfileRegistry.byId(state.activeProfileId)
-            }
-
-            HeroDeviceCard(
-                state = state,
-                isSingleBattery = activeProfile.isSingleBattery,
-                showAcousticField = showAcousticField,
-                onReconnect = {
-                    performTick()
-                    onReconnect()
+            bentoDashboardItems(
+                tabIndex = 0,
+                modules = modules,
+                editMode = editMode,
+                isModuleAvailable = { id ->
+                    when (id) {
+                        DashboardModuleId.NOISE_CONTROL -> DeviceCapability.NOISE_CONTROL in state.capabilities
+                        DashboardModuleId.EQ_PRESET -> DeviceCapability.EQ_PRESET in state.capabilities
+                        else -> true
+                    }
                 },
-            )
-
-            if (DeviceCapability.NOISE_CONTROL in state.capabilities) {
-                NoiseControlSection(
-                    activeMode = state.noiseMode,
-                    supportedModes = activeProfile.supportedNoiseModes,
-                    supportsAmbientLevel = DeviceCapability.AMBIENT_LEVEL in state.capabilities,
-                    ambientLevel = state.ambientLevel,
-                    enabled = state.connectionStatus == ConnectionStatus.CONNECTED,
-                    onSelectMode = { mode ->
-                        performTick()
-                        onSelectNoiseMode(mode)
-                    },
-                    onAmbientLevelCommitted = onChangeAmbientLevel,
-                )
+                onMoveModule = onMoveModule,
+                onCycleSize = onCycleModuleSize,
+                onToggleVisible = onToggleModuleVisible,
+                onTransferMediaTab = onTransferMediaToDevice,
+            ) { placement ->
+                when (placement.id) {
+                    DashboardModuleId.MEDIA_CONTROL -> mediaCard(placement.size)
+                    DashboardModuleId.HERO_DEVICE -> HeroDeviceCard(
+                        state = state,
+                        isSingleBattery = activeProfile.isSingleBattery,
+                        showAcousticField = showAcousticField,
+                        compact = placement.size == CardSize.COMPACT,
+                        onReconnect = {
+                            performTick()
+                            onReconnect()
+                        },
+                    )
+                    DashboardModuleId.NOISE_CONTROL -> NoiseControlSection(
+                        activeMode = state.noiseMode,
+                        supportedModes = activeProfile.supportedNoiseModes,
+                        supportsAmbientLevel = DeviceCapability.AMBIENT_LEVEL in state.capabilities,
+                        ambientLevel = state.ambientLevel,
+                        enabled = state.connectionStatus == ConnectionStatus.CONNECTED,
+                        compact = placement.size == CardSize.COMPACT,
+                        optionStyle = controlOptionStyle,
+                        onSelectMode = { mode ->
+                            performTick()
+                            onSelectNoiseMode(mode)
+                        },
+                        onAmbientLevelCommitted = onChangeAmbientLevel,
+                    )
+                    DashboardModuleId.EQ_PRESET -> EqPresetSection(
+                        activePreset = state.eqPreset,
+                        supportedPresets = activeProfile.supportedEqPresets,
+                        enabled = state.connectionStatus == ConnectionStatus.CONNECTED,
+                        compact = placement.size == CardSize.COMPACT,
+                        optionStyle = controlOptionStyle,
+                        onSelect = { preset ->
+                            performTick()
+                            onSelectEqPreset(preset)
+                        },
+                    )
+                    DashboardModuleId.LATENCY_CONTROL -> LatencyGroupCard(
+                        state = state,
+                        square = placement.size == CardSize.SQUARE,
+                        onToggleGameMode = { enabled ->
+                            performTick()
+                            onToggleGameMode(enabled)
+                        },
+                        onOpenLatencyLab = {
+                            performTick()
+                            onOpenLatencyLab()
+                        },
+                    )
+                    else -> Unit
+                }
             }
 
-            if (DeviceCapability.EQ_PRESET in state.capabilities) {
-                EqPresetSection(
-                    activePreset = state.eqPreset,
-                    supportedPresets = activeProfile.supportedEqPresets,
-                    enabled = state.connectionStatus == ConnectionStatus.CONNECTED,
-                    onSelect = { preset ->
-                        performTick()
-                        onSelectEqPreset(preset)
-                    },
-                )
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(12.dp))
             }
-
-            LatencyGroupCard(
-                state = state,
-                onToggleGameMode = { enabled ->
-                    performTick()
-                    onToggleGameMode(enabled)
-                },
-                onOpenLatencyLab = {
-                    performTick()
-                    onOpenLatencyLab()
-                },
-            )
-
-            bottomMediaCard?.invoke()
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -312,55 +369,52 @@ private fun HeroDeviceCard(
     state: HeadsetState,
     isSingleBattery: Boolean,
     showAcousticField: Boolean,
+    compact: Boolean = false,
     onReconnect: () -> Unit,
 ) {
     val isBluetoothOff = state.statusMessage == "系统蓝牙未开启"
     val isDisconnected = state.connectionStatus == ConnectionStatus.DISCONNECTED
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(if (compact) 24.dp else 28.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            EarbudHeroGraphic(
-                noiseMode = state.noiseMode,
-                connectionStatus = state.connectionStatus,
-                isOverEar = isSingleBattery,
-                isBluetoothOff = isBluetoothOff,
-                showAcousticField = showAcousticField,
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
+        if (compact) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (!isDisconnected) {
-                    if (isSingleBattery) {
-                        BatteryPill(label = "电量", percentage = state.singleBattery)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (!isDisconnected) {
+                        if (isSingleBattery) {
+                            BatteryPill(label = "电量", percentage = state.singleBattery)
+                        } else {
+                            BatteryPill(label = "L", percentage = state.leftBattery)
+                            BatteryPill(label = "R", percentage = state.rightBattery)
+                        }
                     } else {
-                        BatteryPill(label = "L", percentage = state.leftBattery)
-                        BatteryPill(label = "R", percentage = state.rightBattery)
-                    }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = RoundedCornerShape(50),
-                    ) {
-                        Text(
-                            text = if (isBluetoothOff) "系统蓝牙已关闭" else (state.statusMessage ?: "未连接耳机"),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                text = if (isBluetoothOff) "系统蓝牙已关闭" else (state.statusMessage ?: "未连接耳机"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
                     }
                 }
-
                 if (state.connectionStatus != ConnectionStatus.CONNECTED) {
                     FilledTonalButton(onClick = onReconnect) {
                         Icon(
@@ -368,8 +422,62 @@ private fun HeroDeviceCard(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text("重连")
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                EarbudHeroGraphic(
+                    noiseMode = state.noiseMode,
+                    connectionStatus = state.connectionStatus,
+                    isOverEar = isSingleBattery,
+                    isBluetoothOff = isBluetoothOff,
+                    showAcousticField = showAcousticField,
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!isDisconnected) {
+                        if (isSingleBattery) {
+                            BatteryPill(label = "电量", percentage = state.singleBattery)
+                        } else {
+                            BatteryPill(label = "L", percentage = state.leftBattery)
+                            BatteryPill(label = "R", percentage = state.rightBattery)
+                        }
+                    } else {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                text = if (isBluetoothOff) "系统蓝牙已关闭" else (state.statusMessage ?: "未连接耳机"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+
+                    if (state.connectionStatus != ConnectionStatus.CONNECTED) {
+                        FilledTonalButton(onClick = onReconnect) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("重连")
+                        }
                     }
                 }
             }
@@ -413,6 +521,8 @@ private fun NoiseControlSection(
     supportsAmbientLevel: Boolean,
     ambientLevel: Int,
     enabled: Boolean,
+    compact: Boolean = false,
+    optionStyle: ControlOptionStyle = ControlOptionStyle.MULTI_ROW,
     onSelectMode: (NoiseControlMode) -> Unit,
     onAmbientLevelCommitted: (Int) -> Unit,
 ) {
@@ -424,38 +534,60 @@ private fun NoiseControlSection(
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "降噪控制",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = activeMode.label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        Column(modifier = Modifier.padding(if (compact) 14.dp else 16.dp)) {
+            if (!compact) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "降噪控制",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = activeMode.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                supportedModes.forEach { mode ->
-                    NoiseModeTonalChip(
-                        mode = mode,
-                        selected = activeMode == mode,
-                        enabled = enabled,
-                        onClick = { onSelectMode(mode) },
-                    )
+            if (optionStyle == ControlOptionStyle.MULTI_ROW) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    supportedModes.forEach { mode ->
+                        NoiseModeTonalChip(
+                            mode = mode,
+                            selected = activeMode == mode,
+                            enabled = enabled,
+                            compact = compact,
+                            onClick = { onSelectMode(mode) },
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    supportedModes.forEach { mode ->
+                        SingleRowOptionTile(
+                            icon = modeIcon(mode, activeMode == mode),
+                            label = if (optionStyle == ControlOptionStyle.SINGLE_ROW_ICON_LABEL) mode.shortLabel else null,
+                            contentDescription = mode.label,
+                            selected = activeMode == mode,
+                            enabled = enabled,
+                            onClick = { onSelectMode(mode) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
 
@@ -512,6 +644,7 @@ private fun NoiseModeTonalChip(
     mode: NoiseControlMode,
     selected: Boolean,
     enabled: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val containerColor by animateColorAsState(
@@ -546,17 +679,20 @@ private fun NoiseModeTonalChip(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 11.dp else 14.dp,
+                vertical = if (compact) 8.dp else 11.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
         ) {
             Icon(
                 imageVector = modeIcon(mode, selected),
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(if (compact) 16.dp else 18.dp),
             )
             Text(
-                text = mode.label,
+                text = if (compact) mode.shortLabel else mode.label,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 ),
@@ -586,6 +722,8 @@ private fun EqPresetSection(
     activePreset: EqPreset,
     supportedPresets: List<EqPreset>,
     enabled: Boolean,
+    compact: Boolean = false,
+    optionStyle: ControlOptionStyle = ControlOptionStyle.MULTI_ROW,
     onSelect: (EqPreset) -> Unit,
 ) {
     Surface(
@@ -593,82 +731,106 @@ private fun EqPresetSection(
         shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(modifier = Modifier.padding(if (compact) 14.dp else 16.dp)) {
+            if (!compact) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "音效设定",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
                     Text(
-                        text = "音效设定",
-                        style = MaterialTheme.typography.titleSmall,
+                        text = if (activePreset == EqPreset.SYSTEM_DEFAULT) {
+                            "由系统决定"
+                        } else {
+                            activePreset.label
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = if (activePreset == EqPreset.SYSTEM_DEFAULT) {
-                        "由系统决定"
-                    } else {
-                        activePreset.label
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                supportedPresets.forEach { preset ->
-                    val selected = activePreset == preset
-                    val chipEnabled = enabled || preset == EqPreset.SYSTEM_DEFAULT
-                    val containerColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "eqChipContainer",
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "eqChipContent",
-                    )
-                    Surface(
-                        onClick = { onSelect(preset) },
-                        enabled = chipEnabled,
-                        color = containerColor,
-                        contentColor = contentColor,
-                        shape = RoundedCornerShape(14.dp),
-                        border = if (selected) {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
-                        } else {
-                            null
-                        },
-                    ) {
-                        Text(
-                            text = preset.label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            if (optionStyle == ControlOptionStyle.MULTI_ROW) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    supportedPresets.forEach { preset ->
+                        val selected = activePreset == preset
+                        val chipEnabled = enabled || preset == EqPreset.SYSTEM_DEFAULT
+                        val containerColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "eqChipContainer",
+                        )
+                        val contentColor by animateColorAsState(
+                            targetValue = if (selected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "eqChipContent",
+                        )
+                        Surface(
+                            onClick = { onSelect(preset) },
+                            enabled = chipEnabled,
+                            color = containerColor,
+                            contentColor = contentColor,
+                            shape = RoundedCornerShape(14.dp),
+                            border = if (selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                            } else {
+                                null
+                            },
+                        ) {
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    supportedPresets.forEach { preset ->
+                        val selected = activePreset == preset
+                        val chipEnabled = enabled || preset == EqPreset.SYSTEM_DEFAULT
+                        SingleRowOptionTile(
+                            icon = eqPresetIcon(preset),
+                            label = if (optionStyle == ControlOptionStyle.SINGLE_ROW_ICON_LABEL) preset.label else null,
+                            contentDescription = preset.label,
+                            selected = selected,
+                            enabled = chipEnabled,
+                            useSecondary = true,
+                            onClick = { onSelect(preset) },
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -677,9 +839,105 @@ private fun EqPresetSection(
     }
 }
 
+private fun eqPresetIcon(preset: EqPreset): ImageVector {
+    return when (preset) {
+        EqPreset.SYSTEM_DEFAULT -> Icons.Rounded.Tune
+        EqPreset.CLASSIC -> Icons.Rounded.Equalizer
+        EqPreset.POP -> Icons.Rounded.AutoAwesome
+        EqPreset.CLASSICAL -> Icons.Rounded.MusicNote
+        EqPreset.ROCK -> Icons.Rounded.Bolt
+    }
+}
+
+@Composable
+private fun SingleRowOptionTile(
+    icon: ImageVector,
+    label: String?,
+    contentDescription: String,
+    selected: Boolean,
+    enabled: Boolean,
+    useSecondary: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val targetBg = when {
+        selected && useSecondary -> MaterialTheme.colorScheme.secondaryContainer
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val targetFg = when {
+        selected && useSecondary -> MaterialTheme.colorScheme.onSecondaryContainer
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val containerColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "singleRowBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = targetFg,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "singleRowFg",
+    )
+    val accentBorder = if (useSecondary) {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        color = containerColor,
+        contentColor = contentColor,
+        shape = RoundedCornerShape(14.dp),
+        border = if (selected) BorderStroke(1.dp, accentBorder) else null,
+        modifier = modifier,
+    ) {
+        if (label != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun LatencyGroupCard(
     state: HeadsetState,
+    square: Boolean = false,
     onToggleGameMode: (Boolean) -> Unit,
     onOpenLatencyLab: () -> Unit,
 ) {
@@ -691,6 +949,60 @@ private fun LatencyGroupCard(
         state.latencyBoost.enabled -> state.latencyBoost.statusNote
         state.latencyBoost.rootAvailable == true -> "Root 调度已就绪"
         else -> "系统音频与进程优先级调优"
+    }
+
+    if (square) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(26.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(184.dp)
+                .clickable(onClick = onOpenLatencyLab),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    if (hasGameMode) {
+                        Switch(
+                            checked = active,
+                            enabled = connected,
+                            onCheckedChange = onToggleGameMode,
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "游戏与极速模式",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (state.latencyBoost.enabled) "音游极速已开启" else if (active) "硬件游戏已开启" else "点此进极速实验室",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        return
     }
 
     Surface(

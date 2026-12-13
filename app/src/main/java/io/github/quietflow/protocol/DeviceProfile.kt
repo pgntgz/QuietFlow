@@ -48,6 +48,8 @@ interface EdifierDeviceProfile {
     fun encodeGameMode(enabled: Boolean): Pair<Int, ByteArray>
     fun encodePromptVolume(level: Int): Pair<Int, ByteArray>
     fun encodeShutdownTimer(minutes: Int): Pair<Int, ByteArray>
+    fun encodeEnterPairingMode(): Pair<Int, ByteArray> =
+        ZeroProCodec.CMD_RE_PAIR to ZeroProCodec.enterPairingMode(payloadXorKey)
 
     fun applyInboundFrame(
         state: HeadsetState,

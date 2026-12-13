@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -84,6 +85,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.quietflow.automation.AutomationPreferences
+import io.github.quietflow.bluetooth.OfficialAppController
 import io.github.quietflow.media.MediaControlBridge
 import io.github.quietflow.media.hasNotificationListenerAccess
 import io.github.quietflow.media.openNotificationListenerSettings
@@ -105,6 +107,8 @@ import io.github.quietflow.ui.SettingsTab
 import io.github.quietflow.ui.SubRoute
 import io.github.quietflow.ui.components.AospMediaControlCard
 import io.github.quietflow.ui.components.GenericCompatibilityDialog
+import io.github.quietflow.ui.layout.CardSize
+import io.github.quietflow.ui.layout.DashboardLayoutConfig
 import io.github.quietflow.ui.theme.AppearancePreferences
 import io.github.quietflow.ui.theme.MediaWidgetPosition
 import io.github.quietflow.ui.theme.QuietFlowTheme
@@ -184,6 +188,7 @@ class MainActivity : ComponentActivity() {
 
             QuietFlowTheme(appearance = appearance) {
                 var activeSubRoute by remember { mutableStateOf<SubRoute?>(null) }
+                var editMode by remember { mutableStateOf(false) }
                 val pagerState = rememberPagerState(initialPage = 0, pageCount = { MainTab.entries.size })
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
@@ -195,7 +200,9 @@ class MainActivity : ComponentActivity() {
                 var hasMediaListenerAccess by remember {
                     mutableStateOf(hasNotificationListenerAccess(this@MainActivity))
                 }
-                val mediaWidgetEnabled = appearance.mediaWidgetPosition != MediaWidgetPosition.OFF
+                val mediaWidgetEnabled = appearance.dashboardLayout.deriveMediaWidgetPosition(
+                    appearance.lastEnabledMediaWidgetPosition,
+                ) != MediaWidgetPosition.OFF || appearance.mediaWidgetPosition != MediaWidgetPosition.OFF
 
                 DisposableEffect(lifecycleOwner, mediaWidgetEnabled, mediaBridge) {
                     val isStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -209,6 +216,7 @@ class MainActivity : ComponentActivity() {
                         when (event) {
                             Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
                                 hasMediaListenerAccess = hasNotificationListenerAccess(this@MainActivity)
+                                activeService?.reprobeRootIfNeeded()
                                 if (mediaWidgetEnabled) {
                                     mediaBridge.refreshAccessAndSessions()
                                 }
@@ -248,7 +256,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 .onFailure { err ->
                                     updateStatus = UpdateCheckStatus.Error(
-                                        err.message?.take(48) ?: "网络不可用",
+                                        UpdateChecker.friendlyErrorMessage(err),
                                     )
                                 }
                         }
@@ -272,8 +280,10 @@ class MainActivity : ComponentActivity() {
                         }
                 }
 
-                BackHandler(enabled = activeSubRoute != null || pagerState.currentPage != 0) {
-                    if (activeSubRoute != null) {
+                BackHandler(enabled = editMode || activeSubRoute != null || pagerState.currentPage != 0) {
+                    if (editMode) {
+                        editMode = false
+                    } else if (activeSubRoute != null) {
                         activeSubRoute = null
                     } else if (pagerState.currentPage != 0) {
                         scope.launch {
@@ -333,7 +343,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(bottom = innerPadding.calculateBottomPadding()),
                             key = { it },
                             beyondViewportPageCount = 2,
-                            userScrollEnabled = appearance.swipeNavigationEnabled,
+                            userScrollEnabled = appearance.swipeNavigationEnabled && !editMode,
                             flingBehavior = PagerDefaults.flingBehavior(
                                 state = pagerState,
                                 pagerSnapDistance = PagerSnapDistance.atMost(1),
@@ -347,9 +357,7 @@ class MainActivity : ComponentActivity() {
                                 MainTab.AUDIO -> {
                                     val headsetState by activeService?.headsetState?.collectAsState()
                                         ?: remember { mutableStateOf(HeadsetState()) }
-                                    val showTopMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.AUDIO_TOP
-                                    val showBottomMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.AUDIO_BOTTOM
-                                    val mediaCardComposable: @Composable () -> Unit = {
+                                    val mediaCardComposable: @Composable (CardSize) -> Unit = { cardSize ->
                                         val mediaSnapshot by mediaBridge.snapshot.collectAsState()
                                         val (outputLabel, isHeadsetOut) = resolveOutputLabel(
                                             this@MainActivity,
@@ -359,6 +367,7 @@ class MainActivity : ComponentActivity() {
                                             snapshot = mediaSnapshot,
                                             outputLabel = outputLabel,
                                             isHeadsetOutput = isHeadsetOut,
+                                            cardSize = cardSize,
                                             onPlayPause = mediaBridge::playPause,
                                             onSkipNext = mediaBridge::skipToNext,
                                             onSkipPrevious = mediaBridge::skipToPrevious,
@@ -371,11 +380,63 @@ class MainActivity : ComponentActivity() {
                                     AudioTab(
                                         state = headsetState,
                                         showAcousticField = appearance.showAcousticField,
+                                        controlOptionStyle = appearance.controlOptionStyle,
                                         ackEvents = activeService?.ackEvents,
                                         hasBluetoothPermission = hasBtPermission,
                                         hasNotificationPermission = hasNotifPermission,
-                                        topMediaCard = if (showTopMedia) mediaCardComposable else null,
-                                        bottomMediaCard = if (showBottomMedia) mediaCardComposable else null,
+                                        modules = appearance.dashboardLayout.audioModules,
+                                        editMode = editMode,
+                                        onToggleEditMode = { editMode = !editMode },
+                                        onResetLayout = {
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val def = DashboardLayoutConfig.default()
+                                                cur.copy(
+                                                    dashboardLayout = def,
+                                                    mediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                    lastEnabledMediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                )
+                                            }
+                                        },
+                                        onMoveModule = { id, delta ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.moveModule(0, id, delta)
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = nextLayout.deriveMediaWidgetPosition(
+                                                        cur.lastEnabledMediaWidgetPosition,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onCycleModuleSize = { id ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                cur.copy(dashboardLayout = cur.dashboardLayout.cycleSize(0, id))
+                                            }
+                                        },
+                                        onToggleModuleVisible = { id ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.toggleVisible(0, id)
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = nextLayout.deriveMediaWidgetPosition(
+                                                        cur.lastEnabledMediaWidgetPosition,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onTransferMediaToDevice = {
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.syncWithMediaWidgetPosition(
+                                                    MediaWidgetPosition.DEVICE_TOP,
+                                                )
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                    lastEnabledMediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                )
+                                            }
+                                        },
+                                        mediaCard = mediaCardComposable,
                                         onRequestPermissions = ::requestMissingPermissions,
                                         onReconnect = {
                                             HeadsetService.start(this@MainActivity)
@@ -394,34 +455,107 @@ class MainActivity : ComponentActivity() {
                                         ?: remember { mutableStateOf(HeadsetState()) }
                                     val autoPrefs by activeService?.autoPrefs?.collectAsState()
                                         ?: remember { mutableStateOf(AutomationPreferences()) }
-                                    val showDeviceMedia = appearance.mediaWidgetPosition == MediaWidgetPosition.DEVICE_TOP
-                                    val deviceMediaCard: (@Composable () -> Unit)? = if (showDeviceMedia) {
-                                        {
-                                            val mediaSnapshot by mediaBridge.snapshot.collectAsState()
-                                            val (outputLabel, isHeadsetOut) = resolveOutputLabel(
-                                                this@MainActivity,
-                                                headsetState,
-                                            )
-                                            AospMediaControlCard(
-                                                snapshot = mediaSnapshot,
-                                                outputLabel = outputLabel,
-                                                isHeadsetOutput = isHeadsetOut,
-                                                onPlayPause = mediaBridge::playPause,
-                                                onSkipNext = mediaBridge::skipToNext,
-                                                onSkipPrevious = mediaBridge::skipToPrevious,
-                                                onSeekTo = mediaBridge::seekTo,
-                                                onGrantNotificationAccess = {
-                                                    openNotificationListenerSettings(this@MainActivity)
-                                                },
-                                            )
-                                        }
-                                    } else {
-                                        null
+                                    val deviceMediaCard: @Composable (CardSize) -> Unit = { cardSize ->
+                                        val mediaSnapshot by mediaBridge.snapshot.collectAsState()
+                                        val (outputLabel, isHeadsetOut) = resolveOutputLabel(
+                                            this@MainActivity,
+                                            headsetState,
+                                        )
+                                        AospMediaControlCard(
+                                            snapshot = mediaSnapshot,
+                                            outputLabel = outputLabel,
+                                            isHeadsetOutput = isHeadsetOut,
+                                            cardSize = cardSize,
+                                            onPlayPause = mediaBridge::playPause,
+                                            onSkipNext = mediaBridge::skipToNext,
+                                            onSkipPrevious = mediaBridge::skipToPrevious,
+                                            onSeekTo = mediaBridge::seekTo,
+                                            onGrantNotificationAccess = {
+                                                openNotificationListenerSettings(this@MainActivity)
+                                            },
+                                        )
                                     }
                                     DeviceTab(
                                         state = headsetState,
                                         autoPrefs = autoPrefs,
+                                        controlOptionStyle = appearance.controlOptionStyle,
+                                        modules = appearance.dashboardLayout.deviceModules,
+                                        editMode = editMode,
+                                        onToggleEditMode = { editMode = !editMode },
+                                        onResetLayout = {
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val def = DashboardLayoutConfig.default()
+                                                cur.copy(
+                                                    dashboardLayout = def,
+                                                    mediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                    lastEnabledMediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
+                                                )
+                                            }
+                                        },
+                                        onMoveModule = { id, delta ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.moveModule(1, id, delta)
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = nextLayout.deriveMediaWidgetPosition(
+                                                        cur.lastEnabledMediaWidgetPosition,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onCycleModuleSize = { id ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                cur.copy(dashboardLayout = cur.dashboardLayout.cycleSize(1, id))
+                                            }
+                                        },
+                                        onToggleModuleVisible = { id ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.toggleVisible(1, id)
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = nextLayout.deriveMediaWidgetPosition(
+                                                        cur.lastEnabledMediaWidgetPosition,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onTransferMediaToAudio = {
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val nextLayout = cur.dashboardLayout.syncWithMediaWidgetPosition(
+                                                    MediaWidgetPosition.AUDIO_TOP,
+                                                )
+                                                cur.copy(
+                                                    dashboardLayout = nextLayout,
+                                                    mediaWidgetPosition = MediaWidgetPosition.AUDIO_TOP,
+                                                    lastEnabledMediaWidgetPosition = MediaWidgetPosition.AUDIO_TOP,
+                                                )
+                                            }
+                                        },
                                         mediaCard = deviceMediaCard,
+                                        onTakeOverFromOfficial = {
+                                            activeService?.takeOverFromOfficialApp(
+                                                onFeedback = { msg ->
+                                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                                },
+                                                onNeedManualStop = { pkg ->
+                                                    OfficialAppController.openAppDetailsSettings(this@MainActivity, pkg)
+                                                },
+                                            )
+                                        },
+                                        onYieldAndShutdown = { launchPkg ->
+                                            activeService?.yieldAndShutdown(launchPkg) {
+                                                finishAndRemoveTask()
+                                            }
+                                        },
+                                        onEnterPairingMode = {
+                                            activeService?.enterPairingMode { ok ->
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    if (ok) "已发送蓝牙配对指令" else "发送失败，请确认耳机已连接",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
                                         onToggleControlLock = { activeService?.setControlLockEnabled(it) },
                                         onSelectShutdownTimer = { activeService?.setShutdownTimer(it) },
                                         onChangePromptVolume = { activeService?.setPromptVolume(it) },
@@ -441,7 +575,22 @@ class MainActivity : ComponentActivity() {
                                         notifPrefs = notifPrefs,
                                         hasMediaListenerAccess = hasMediaListenerAccess,
                                         updateStatus = updateStatus,
-                                        onUpdateAppearance = { activeService?.updateAppearancePrefs(it) },
+                                        onUpdateAppearance = { transform ->
+                                            activeService?.updateAppearancePrefs { cur ->
+                                                val updated = transform(cur)
+                                                if (updated.mediaWidgetPosition != cur.mediaWidgetPosition &&
+                                                    updated.dashboardLayout == cur.dashboardLayout
+                                                ) {
+                                                    updated.copy(
+                                                        dashboardLayout = updated.dashboardLayout.syncWithMediaWidgetPosition(
+                                                            updated.mediaWidgetPosition,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    updated
+                                                }
+                                            }
+                                        },
                                         onToggleNotificationEnabled = { activeService?.setNotificationEnabled(it) },
                                         onToggleControlLock = { activeService?.setControlLockEnabled(it) },
                                         onOpenMediaListenerSettings = {

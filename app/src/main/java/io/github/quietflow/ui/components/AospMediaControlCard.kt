@@ -1,7 +1,5 @@
 package io.github.quietflow.ui.components
 
-import android.os.Build
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
@@ -60,16 +58,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.quietflow.media.MediaPlaybackSnapshot
+import io.github.quietflow.ui.layout.CardSize
+import io.github.quietflow.util.HapticHelper
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.sin
@@ -80,6 +83,7 @@ fun AospMediaControlCard(
     snapshot: MediaPlaybackSnapshot,
     outputLabel: String,
     isHeadsetOutput: Boolean,
+    cardSize: CardSize = CardSize.LARGE,
     onPlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit,
@@ -87,16 +91,9 @@ fun AospMediaControlCard(
     onGrantNotificationAccess: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     val hasArtwork = snapshot.albumArt != null
-
-    val performTick = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            view.performHapticFeedback(HapticFeedbackConstants.SEGMENT_TICK)
-        } else {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        }
-    }
 
     val containerBg = if (hasArtwork) {
         Color(0xFF14181E)
@@ -126,11 +123,122 @@ fun AospMediaControlCard(
         else -> snapshot.title ?: "未知曲目"
     }
     val subtitleText = when {
-        !snapshot.hasNotificationAccess -> "快捷按键模式 · 授权后显示封面与进度"
-        !snapshot.hasActiveSession -> "点击右侧播放或启动音乐应用"
+        !snapshot.hasNotificationAccess -> "授权后显示封面与进度"
+        !snapshot.hasActiveSession -> "点击播放或打开音乐应用"
         else -> snapshot.artist?.takeIf { it.isNotBlank() } ?: snapshot.appLabel ?: "正在播放"
     }
 
+    when (cardSize) {
+        CardSize.COMPACT -> CompactMediaCard(
+            snapshot = snapshot,
+            titleText = titleText,
+            subtitleText = subtitleText,
+            containerBg = containerBg,
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor,
+            pillBg = pillBg,
+            pillFg = pillFg,
+            onPlayPause = {
+                HapticHelper.click(context, view)
+                onPlayPause()
+            },
+            onSkipNext = {
+                HapticHelper.tick(context, view)
+                onSkipNext()
+            },
+            onSeekTo = onSeekTo,
+            onGrantNotificationAccess = {
+                HapticHelper.click(context, view)
+                onGrantNotificationAccess()
+            },
+            modifier = modifier,
+        )
+
+        CardSize.SQUARE -> SquareMediaTile(
+            snapshot = snapshot,
+            titleText = titleText,
+            subtitleText = subtitleText,
+            isHeadsetOutput = isHeadsetOutput,
+            containerBg = containerBg,
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor,
+            pillBg = pillBg,
+            pillFg = pillFg,
+            playCornerRadius = playCornerRadius,
+            onPlayPause = {
+                HapticHelper.click(context, view)
+                onPlayPause()
+            },
+            onSkipNext = {
+                HapticHelper.tick(context, view)
+                onSkipNext()
+            },
+            onSkipPrevious = {
+                HapticHelper.tick(context, view)
+                onSkipPrevious()
+            },
+            onSeekTo = onSeekTo,
+            onGrantNotificationAccess = {
+                HapticHelper.click(context, view)
+                onGrantNotificationAccess()
+            },
+            modifier = modifier,
+        )
+
+        CardSize.LARGE -> LargeMediaCard(
+            snapshot = snapshot,
+            outputLabel = outputLabel,
+            isHeadsetOutput = isHeadsetOutput,
+            titleText = titleText,
+            subtitleText = subtitleText,
+            containerBg = containerBg,
+            primaryTextColor = primaryTextColor,
+            secondaryTextColor = secondaryTextColor,
+            pillBg = pillBg,
+            pillFg = pillFg,
+            playCornerRadius = playCornerRadius,
+            onPlayPause = {
+                HapticHelper.click(context, view)
+                onPlayPause()
+            },
+            onSkipNext = {
+                HapticHelper.tick(context, view)
+                onSkipNext()
+            },
+            onSkipPrevious = {
+                HapticHelper.tick(context, view)
+                onSkipPrevious()
+            },
+            onSeekTo = onSeekTo,
+            onGrantNotificationAccess = {
+                HapticHelper.click(context, view)
+                onGrantNotificationAccess()
+            },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun LargeMediaCard(
+    snapshot: MediaPlaybackSnapshot,
+    outputLabel: String,
+    isHeadsetOutput: Boolean,
+    titleText: String,
+    subtitleText: String,
+    containerBg: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    pillBg: Color,
+    pillFg: Color,
+    playCornerRadius: Dp,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onGrantNotificationAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Surface(
         color = containerBg,
         shape = RoundedCornerShape(28.dp),
@@ -143,41 +251,7 @@ fun AospMediaControlCard(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(28.dp)),
         ) {
-            // Artwork background + readability scrim matching AOSP QS media card
-            if (snapshot.albumArt != null) {
-                Image(
-                    bitmap = snapshot.albumArt,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.42f),
-                                    Color.Black.copy(alpha = 0.56f),
-                                    Color.Black.copy(alpha = 0.78f),
-                                ),
-                            ),
-                        ),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.surfaceContainerLow,
-                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
-                                ),
-                            ),
-                        ),
-                )
-            }
+            ArtworkBackdrop(snapshot = snapshot, modifier = Modifier.matchParentSize())
 
             Column(
                 modifier = Modifier
@@ -185,32 +259,16 @@ fun AospMediaControlCard(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Top Bar: App/media badge pill on left + Output switcher pill on right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        color = pillBg,
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (snapshot.hasActiveSession) {
-                                    Icons.Rounded.PlayArrow
-                                } else {
-                                    Icons.Rounded.MusicNote
-                                },
-                                contentDescription = null,
-                                tint = pillFg,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
+                    MediaAppBadge(
+                        snapshot = snapshot,
+                        tint = primaryTextColor,
+                        size = 22.dp,
+                    )
 
                     Surface(
                         color = pillBg,
@@ -244,7 +302,6 @@ fun AospMediaControlCard(
                     }
                 }
 
-                // Middle Row: Title + Artist + AOSP Squircle Play/Pause
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -271,10 +328,7 @@ fun AospMediaControlCard(
                     }
 
                     Surface(
-                        onClick = {
-                            performTick()
-                            onPlayPause()
-                        },
+                        onClick = onPlayPause,
                         color = pillBg,
                         shape = RoundedCornerShape(playCornerRadius),
                         modifier = Modifier.size(width = 56.dp, height = 46.dp),
@@ -297,22 +351,45 @@ fun AospMediaControlCard(
                     }
                 }
 
-                // Bottom Row: Prev + AOSP Seekbar + Next OR Progressive Notification Access Pill
                 if (snapshot.hasNotificationAccess) {
-                    MediaTransportRow(
-                        snapshot = snapshot,
-                        tint = primaryTextColor,
-                        inactiveTrackColor = secondaryTextColor.copy(alpha = 0.35f),
-                        onSkipPrevious = {
-                            performTick()
-                            onSkipPrevious()
-                        },
-                        onSkipNext = {
-                            performTick()
-                            onSkipNext()
-                        },
-                        onSeekTo = onSeekTo,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(
+                            onClick = onSkipPrevious,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "上一首",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                        InteractiveWavySeekBar(
+                            snapshot = snapshot,
+                            tint = primaryTextColor,
+                            inactiveTrackColor = secondaryTextColor.copy(alpha = 0.35f),
+                            onSeekTo = onSeekTo,
+                            barHeight = 28.dp,
+                            thumbWidth = 4.dp,
+                            thumbHeight = 18.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onSkipNext,
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "下一首",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -325,10 +402,7 @@ fun AospMediaControlCard(
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    performTick()
-                                    onGrantNotificationAccess()
-                                },
+                                .clickable(onClick = onGrantNotificationAccess),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -352,24 +426,14 @@ fun AospMediaControlCard(
                         }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = {
-                                    performTick()
-                                    onSkipPrevious()
-                                },
-                            ) {
+                            IconButton(onClick = onSkipPrevious) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "上一首",
                                     tint = primaryTextColor,
                                 )
                             }
-                            IconButton(
-                                onClick = {
-                                    performTick()
-                                    onSkipNext()
-                                },
-                            ) {
+                            IconButton(onClick = onSkipNext) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "下一首",
@@ -384,16 +448,390 @@ fun AospMediaControlCard(
     }
 }
 
+@Composable
+private fun CompactMediaCard(
+    snapshot: MediaPlaybackSnapshot,
+    titleText: String,
+    subtitleText: String,
+    containerBg: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    pillBg: Color,
+    pillFg: Color,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onGrantNotificationAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = containerBg,
+        shape = RoundedCornerShape(24.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (!snapshot.hasNotificationAccess) {
+                    Modifier.clickable(onClick = onGrantNotificationAccess)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Box(modifier = Modifier.clip(RoundedCornerShape(24.dp))) {
+            ArtworkBackdrop(snapshot = snapshot, modifier = Modifier.matchParentSize())
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(modifier = Modifier.size(44.dp)) {
+                        if (snapshot.albumArt != null) {
+                            Image(
+                                bitmap = snapshot.albumArt,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(12.dp)),
+                            )
+                        } else {
+                            Surface(
+                                color = pillBg,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    MediaAppGlyph(snapshot = snapshot, tint = pillFg, size = 20.dp)
+                                }
+                            }
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = titleText,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = primaryTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = subtitleText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = secondaryTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Surface(
+                        onClick = onPlayPause,
+                        color = pillBg,
+                        shape = CircleShape,
+                        modifier = Modifier.size(38.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (snapshot.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (snapshot.isPlaying) "暂停" else "播放",
+                                tint = pillFg,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "下一首",
+                            tint = primaryTextColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                if (snapshot.hasNotificationAccess && snapshot.hasActiveSession && snapshot.durationMs > 0L) {
+                    InteractiveWavySeekBar(
+                        snapshot = snapshot,
+                        tint = primaryTextColor,
+                        inactiveTrackColor = secondaryTextColor.copy(alpha = 0.35f),
+                        onSeekTo = onSeekTo,
+                        barHeight = 20.dp,
+                        thumbWidth = 3.dp,
+                        thumbHeight = 12.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SquareMediaTile(
+    snapshot: MediaPlaybackSnapshot,
+    titleText: String,
+    subtitleText: String,
+    isHeadsetOutput: Boolean,
+    containerBg: Color,
+    primaryTextColor: Color,
+    secondaryTextColor: Color,
+    pillBg: Color,
+    pillFg: Color,
+    playCornerRadius: Dp,
+    onPlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onGrantNotificationAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = containerBg,
+        shape = RoundedCornerShape(26.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(184.dp)
+            .then(
+                if (!snapshot.hasNotificationAccess) {
+                    Modifier.clickable(onClick = onGrantNotificationAccess)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(26.dp)),
+        ) {
+            ArtworkBackdrop(snapshot = snapshot, modifier = Modifier.matchParentSize())
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MediaAppBadge(
+                        snapshot = snapshot,
+                        tint = primaryTextColor,
+                        size = 20.dp,
+                    )
+                    Surface(
+                        color = pillBg,
+                        shape = CircleShape,
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isHeadsetOutput) {
+                                    Icons.Rounded.Headphones
+                                } else {
+                                    Icons.Rounded.Smartphone
+                                },
+                                contentDescription = null,
+                                tint = pillFg,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(
+                            onClick = onSkipPrevious,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "上一首",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = onPlayPause,
+                            color = pillBg,
+                            shape = RoundedCornerShape(playCornerRadius),
+                            modifier = Modifier.size(width = 44.dp, height = 34.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (snapshot.isPlaying) {
+                                        Icons.Rounded.Pause
+                                    } else {
+                                        Icons.Rounded.PlayArrow
+                                    },
+                                    contentDescription = if (snapshot.isPlaying) "暂停" else "播放",
+                                    tint = pillFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onSkipNext,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "下一首",
+                                tint = primaryTextColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    if (snapshot.hasNotificationAccess && snapshot.hasActiveSession && snapshot.durationMs > 0L) {
+                        InteractiveWavySeekBar(
+                            snapshot = snapshot,
+                            tint = primaryTextColor,
+                            inactiveTrackColor = secondaryTextColor.copy(alpha = 0.35f),
+                            onSeekTo = onSeekTo,
+                            barHeight = 20.dp,
+                            thumbWidth = 3.dp,
+                            thumbHeight = 12.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtworkBackdrop(
+    snapshot: MediaPlaybackSnapshot,
+    modifier: Modifier = Modifier,
+) {
+    if (snapshot.albumArt != null) {
+        Image(
+            bitmap = snapshot.albumArt,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        Box(
+            modifier = modifier.background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.42f),
+                        Color.Black.copy(alpha = 0.56f),
+                        Color.Black.copy(alpha = 0.78f),
+                    ),
+                ),
+            ),
+        )
+    } else {
+        Box(
+            modifier = modifier.background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.surfaceContainerLow,
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                    ),
+                ),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun MediaAppBadge(
+    snapshot: MediaPlaybackSnapshot,
+    tint: Color,
+    size: Dp,
+) {
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center,
+    ) {
+        MediaAppGlyph(
+            snapshot = snapshot,
+            tint = tint,
+            size = size,
+        )
+    }
+}
+
+@Composable
+private fun MediaAppGlyph(
+    snapshot: MediaPlaybackSnapshot,
+    tint: Color,
+    size: Dp,
+) {
+    val iconBitmap = snapshot.appIcon
+    if (iconBitmap != null) {
+        Image(
+            bitmap = iconBitmap,
+            contentDescription = snapshot.appLabel,
+            colorFilter = if (snapshot.appIconIsMonochrome) ColorFilter.tint(tint) else null,
+            modifier = Modifier
+                .size(size)
+                .then(if (!snapshot.appIconIsMonochrome) Modifier.clip(RoundedCornerShape(5.dp)) else Modifier),
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(size),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaTransportRow(
+private fun InteractiveWavySeekBar(
     snapshot: MediaPlaybackSnapshot,
     tint: Color,
     inactiveTrackColor: Color,
-    onSkipPrevious: () -> Unit,
-    onSkipNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    barHeight: Dp,
+    thumbWidth: Dp,
+    thumbHeight: Dp,
+    modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var currentPosMs by remember(snapshot.title, snapshot.positionMs, snapshot.lastUpdateElapsedMs) {
@@ -422,13 +860,78 @@ private fun MediaTransportRow(
         0f
     }
 
-    val animateWave = snapshot.isPlaying && snapshot.hasActiveSession && !isDragging
+    Slider(
+        value = fraction,
+        onValueChange = { next ->
+            if (!isDragging) {
+                HapticHelper.tick(context, view)
+            }
+            isDragging = true
+            dragFraction = next.coerceIn(0f, 1f)
+        },
+        onValueChangeFinished = {
+            val targetMs = (dragFraction * snapshot.durationMs).toLong()
+            currentPosMs = targetMs
+            isDragging = false
+            HapticHelper.click(context, view)
+            if (snapshot.canSeek) {
+                onSeekTo(targetMs)
+            }
+        },
+        enabled = snapshot.hasActiveSession && snapshot.canSeek && snapshot.durationMs > 0L,
+        modifier = modifier.height(barHeight),
+        colors = SliderDefaults.colors(
+            thumbColor = tint,
+            activeTrackColor = tint,
+            inactiveTrackColor = inactiveTrackColor,
+            disabledThumbColor = tint.copy(alpha = 0.4f),
+            disabledActiveTrackColor = tint.copy(alpha = 0.4f),
+            disabledInactiveTrackColor = inactiveTrackColor.copy(alpha = 0.4f),
+        ),
+        track = { sliderState ->
+            val trackFraction = if (sliderState.valueRange.endInclusive > sliderState.valueRange.start) {
+                ((sliderState.value - sliderState.valueRange.start) /
+                    (sliderState.valueRange.endInclusive - sliderState.valueRange.start))
+                    .coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            WavyProgressLine(
+                fraction = trackFraction,
+                isPlaying = snapshot.isPlaying && snapshot.hasActiveSession && !isDragging,
+                tint = tint,
+                inactiveColor = inactiveTrackColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(thumbHeight),
+            )
+        },
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .width(thumbWidth)
+                    .height(thumbHeight)
+                    .clip(RoundedCornerShape(thumbWidth / 2))
+                    .background(tint),
+            )
+        },
+    )
+}
+
+@Composable
+private fun WavyProgressLine(
+    fraction: Float,
+    isPlaying: Boolean,
+    tint: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier,
+) {
     val waveAmpFactorState = animateFloatAsState(
-        targetValue = if (animateWave) 1f else 0f,
+        targetValue = if (isPlaying) 1f else 0f,
         animationSpec = tween(durationMillis = 280),
         label = "aospWaveAmp",
     )
-    val wavePhaseState: State<Float> = if (animateWave) {
+    val wavePhaseState: State<Float> = if (isPlaying) {
         val infiniteTransition = rememberInfiniteTransition(label = "aospWavePhase")
         infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -443,148 +946,67 @@ private fun MediaTransportRow(
         remember { mutableFloatStateOf(0f) }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        IconButton(
-            onClick = onSkipPrevious,
-            modifier = Modifier.size(36.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = "上一首",
-                tint = tint,
-                modifier = Modifier.size(22.dp),
+    val wavePath = remember { Path() }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val centerY = size.height / 2f
+        val activeX = (w * fraction.coerceIn(0f, 1f)).coerceIn(0f, w)
+        val strokePx = 2.6.dp.toPx()
+
+        if (activeX < w) {
+            drawLine(
+                color = inactiveColor,
+                start = Offset(activeX, centerY),
+                end = Offset(w, centerY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
             )
         }
 
-        Slider(
-            value = fraction,
-            onValueChange = { next ->
-                isDragging = true
-                dragFraction = next.coerceIn(0f, 1f)
-            },
-            onValueChangeFinished = {
-                val targetMs = (dragFraction * snapshot.durationMs).toLong()
-                currentPosMs = targetMs
-                isDragging = false
-                if (snapshot.canSeek) {
-                    onSeekTo(targetMs)
-                }
-            },
-            enabled = snapshot.hasActiveSession && snapshot.canSeek,
-            modifier = Modifier
-                .weight(1f)
-                .height(28.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = tint,
-                activeTrackColor = tint,
-                inactiveTrackColor = inactiveTrackColor,
-                disabledThumbColor = tint.copy(alpha = 0.4f),
-                disabledActiveTrackColor = tint.copy(alpha = 0.4f),
-                disabledInactiveTrackColor = inactiveTrackColor.copy(alpha = 0.4f),
-            ),
-            track = { sliderState ->
-                val trackFraction = if (sliderState.valueRange.endInclusive > sliderState.valueRange.start) {
-                    ((sliderState.value - sliderState.valueRange.start) /
-                        (sliderState.valueRange.endInclusive - sliderState.valueRange.start))
-                        .coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val wavePath = remember { Path() }
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(16.dp),
-                ) {
-                    val w = size.width
-                    val centerY = size.height / 2f
-                    val activeX = (w * trackFraction).coerceIn(0f, w)
-                    val strokePx = 2.8.dp.toPx()
-
-                    // Inactive remaining track
-                    if (activeX < w) {
-                        drawLine(
-                            color = inactiveTrackColor,
-                            start = Offset(activeX, centerY),
-                            end = Offset(w, centerY),
-                            strokeWidth = strokePx,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-
-                    // Active squiggly / wavy AOSP track
-                    if (activeX > 0.5f) {
-                        val ampPx = 2.6.dp.toPx() * waveAmpFactorState.value
-                        if (ampPx < 0.15f) {
-                            drawLine(
-                                color = tint,
-                                start = Offset(0f, centerY),
-                                end = Offset(activeX, centerY),
-                                strokeWidth = strokePx,
-                                cap = StrokeCap.Round,
-                            )
-                        } else {
-                            val wavelengthPx = 22.dp.toPx()
-                            val taperPx = 6.dp.toPx()
-                            val phase = wavePhaseState.value
-                            val k = (2.0 * PI / wavelengthPx).toFloat()
-                            val stepPx = 3f
-
-                            wavePath.rewind()
-                            var x = 0f
-                            var first = true
-                            while (x < activeX) {
-                                val distToEnd = (activeX - x).coerceAtLeast(0f)
-                                val taper = (distToEnd / taperPx).coerceIn(0f, 1f)
-                                val y = centerY + ampPx * taper * sin(x * k - phase)
-                                if (first) {
-                                    wavePath.moveTo(x, y)
-                                    first = false
-                                } else {
-                                    wavePath.lineTo(x, y)
-                                }
-                                x += stepPx
-                            }
-                            wavePath.lineTo(activeX, centerY)
-
-                            drawPath(
-                                path = wavePath,
-                                color = tint,
-                                style = Stroke(
-                                    width = strokePx,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round,
-                                ),
-                            )
-                        }
-                    }
-                }
-            },
-            thumb = {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(tint),
+        if (activeX > 0.5f) {
+            val ampPx = (size.height * 0.16f).coerceAtMost(2.4.dp.toPx()) * waveAmpFactorState.value
+            if (ampPx < 0.15f) {
+                drawLine(
+                    color = tint,
+                    start = Offset(0f, centerY),
+                    end = Offset(activeX, centerY),
+                    strokeWidth = strokePx,
+                    cap = StrokeCap.Round,
                 )
-            },
-        )
+            } else {
+                val wavelengthPx = 22.dp.toPx()
+                val taperPx = 6.dp.toPx()
+                val phase = wavePhaseState.value
+                val k = (2.0 * PI / wavelengthPx).toFloat()
+                val stepPx = 3f
 
-        IconButton(
-            onClick = onSkipNext,
-            modifier = Modifier.size(36.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "下一首",
-                tint = tint,
-                modifier = Modifier.size(22.dp),
-            )
+                wavePath.rewind()
+                var x = 0f
+                var first = true
+                while (x < activeX) {
+                    val distToEnd = (activeX - x).coerceAtLeast(0f)
+                    val taper = (distToEnd / taperPx).coerceIn(0f, 1f)
+                    val y = centerY + ampPx * taper * sin(x * k - phase)
+                    if (first) {
+                        wavePath.moveTo(x, y)
+                        first = false
+                    } else {
+                        wavePath.lineTo(x, y)
+                    }
+                    x += stepPx
+                }
+                wavePath.lineTo(activeX, centerY)
+
+                drawPath(
+                    path = wavePath,
+                    color = tint,
+                    style = Stroke(
+                        width = strokePx,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
         }
     }
 }

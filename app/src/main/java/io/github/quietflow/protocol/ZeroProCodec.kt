@@ -18,6 +18,7 @@ object ZeroProCodec {
     const val CMD_MAC_GET = 0xC8
     const val CMD_NAME_GET = 0xC9
     const val CMD_NOISE_GET = 0xCC
+    const val CMD_RE_PAIR = 0xCF
     const val CMD_TIMER_SET = 0xD1
     const val CMD_TIMER_CANCEL = 0xD2
     const val CMD_TIMER_GET = 0xD3
@@ -92,6 +93,9 @@ object ZeroProCodec {
         val lo = (minutes and 0xFF).toByte()
         return EdifierFrame.encode(CMD_TIMER_SET, byteArrayOf(hi, lo), xorKey = xorKey)
     }
+
+    fun enterPairingMode(xorKey: Int = EdifierFrame.XOR_KEY): ByteArray =
+        EdifierFrame.encode(CMD_RE_PAIR, xorKey = xorKey)
 
     /**
      * Applies an inbound RX [frame] onto the current [HeadsetState].
