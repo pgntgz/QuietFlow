@@ -288,4 +288,10 @@ class EdifierFrameTest {
         assertTrue(opts.suppressWifiCoex)
         assertFalse(opts.enableComboDnd)
     }
+
+    @Test
+    fun `enterPairingMode encodes 0xCF command frame accurately`() {
+        val frame = ZeroProCodec.enterPairingMode()
+        assertArrayEquals(hexToBytes("aaeccf000065"), frame)
+    }
 }

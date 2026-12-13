@@ -2,6 +2,7 @@ package io.github.quietflow.ui.theme
 
 import android.content.SharedPreferences
 import androidx.compose.runtime.Immutable
+import io.github.quietflow.ui.layout.DashboardLayoutConfig
 
 enum class ThemeMode(val label: String) {
     SYSTEM("跟随系统"),
@@ -30,6 +31,12 @@ enum class MediaWidgetPosition(val label: String) {
     DEVICE_TOP("设备页顶部"),
 }
 
+enum class ControlOptionStyle(val label: String) {
+    MULTI_ROW("标准多行"),
+    SINGLE_ROW_ICON_LABEL("单排图文"),
+    SINGLE_ROW_ICON_ONLY("单排图标"),
+}
+
 @Immutable
 data class AppearancePreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -42,6 +49,8 @@ data class AppearancePreferences(
     val mediaWidgetPosition: MediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
     val lastEnabledMediaWidgetPosition: MediaWidgetPosition = MediaWidgetPosition.DEVICE_TOP,
     val autoUpdateCheckEnabled: Boolean = true,
+    val controlOptionStyle: ControlOptionStyle = ControlOptionStyle.MULTI_ROW,
+    val dashboardLayout: DashboardLayoutConfig = DashboardLayoutConfig.default(),
 )
 
 object AppearanceStore {
@@ -55,6 +64,9 @@ object AppearanceStore {
     private const val KEY_MEDIA_WIDGET_POS = "appearance_media_widget_pos"
     private const val KEY_LAST_MEDIA_WIDGET_POS = "appearance_last_media_widget_pos"
     private const val KEY_AUTO_UPDATE_CHECK = "appearance_auto_update_check"
+    private const val KEY_CONTROL_OPTION_STYLE = "appearance_control_option_style"
+    private const val KEY_DASHBOARD_AUDIO_LAYOUT = "dashboard_audio_layout"
+    private const val KEY_DASHBOARD_DEVICE_LAYOUT = "dashboard_device_layout"
 
     fun load(prefs: SharedPreferences): AppearancePreferences {
         val themeName = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
@@ -68,6 +80,9 @@ object AppearanceStore {
         val lastMediaPos = MediaWidgetPosition.entries
             .firstOrNull { it.name == lastMediaPosName && it != MediaWidgetPosition.OFF }
             ?: MediaWidgetPosition.DEVICE_TOP
+        val optionStyleName = prefs.getString(KEY_CONTROL_OPTION_STYLE, ControlOptionStyle.MULTI_ROW.name)
+        val optionStyle = ControlOptionStyle.entries.firstOrNull { it.name == optionStyleName }
+            ?: ControlOptionStyle.MULTI_ROW
 
         return AppearancePreferences(
             themeMode = ThemeMode.entries.firstOrNull { it.name == themeName } ?: ThemeMode.SYSTEM,
@@ -80,6 +95,11 @@ object AppearanceStore {
             mediaWidgetPosition = mediaPos,
             lastEnabledMediaWidgetPosition = lastMediaPos,
             autoUpdateCheckEnabled = prefs.getBoolean(KEY_AUTO_UPDATE_CHECK, true),
+            controlOptionStyle = optionStyle,
+            dashboardLayout = DashboardLayoutConfig.decode(
+                prefs.getString(KEY_DASHBOARD_AUDIO_LAYOUT, null),
+                prefs.getString(KEY_DASHBOARD_DEVICE_LAYOUT, null),
+            ),
         )
     }
 
@@ -102,6 +122,9 @@ object AppearanceStore {
             .putString(KEY_MEDIA_WIDGET_POS, value.mediaWidgetPosition.name)
             .putString(KEY_LAST_MEDIA_WIDGET_POS, safeLast.name)
             .putBoolean(KEY_AUTO_UPDATE_CHECK, value.autoUpdateCheckEnabled)
+            .putString(KEY_CONTROL_OPTION_STYLE, value.controlOptionStyle.name)
+            .putString(KEY_DASHBOARD_AUDIO_LAYOUT, DashboardLayoutConfig.encode(value.dashboardLayout.audioModules))
+            .putString(KEY_DASHBOARD_DEVICE_LAYOUT, DashboardLayoutConfig.encode(value.dashboardLayout.deviceModules))
             .apply()
     }
 }

@@ -57,6 +57,7 @@ import io.github.quietflow.protocol.DeviceCapability
 import io.github.quietflow.protocol.HeadsetState
 import io.github.quietflow.service.NotificationPreferences
 import io.github.quietflow.ui.theme.AppearancePreferences
+import io.github.quietflow.ui.theme.ControlOptionStyle
 import io.github.quietflow.ui.theme.MediaWidgetPosition
 import io.github.quietflow.ui.theme.ThemeMode
 import io.github.quietflow.update.UpdateCheckStatus
@@ -234,6 +235,40 @@ fun SettingsTab(
                                 onUpdateAppearance { it.copy(swipeNavigationEnabled = checked) }
                             },
                         )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "控制选项排布",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                val styles = ControlOptionStyle.entries
+                                styles.forEachIndexed { idx, style ->
+                                    SegmentedButton(
+                                        selected = appearance.controlOptionStyle == style,
+                                        onClick = {
+                                            performTick()
+                                            onUpdateAppearance { it.copy(controlOptionStyle = style) }
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = idx,
+                                            count = styles.size,
+                                        ),
+                                        label = { Text(style.label, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

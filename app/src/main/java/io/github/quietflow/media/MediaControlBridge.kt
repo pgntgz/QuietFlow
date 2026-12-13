@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -47,6 +50,8 @@ data class MediaPlaybackSnapshot(
     val lastUpdateElapsedMs: Long = 0L,
     val canSeek: Boolean = false,
     val albumArt: ImageBitmap? = null,
+    val appIcon: ImageBitmap? = null,
+    val appIconIsMonochrome: Boolean = true,
 ) {
     fun interpolatedPositionMs(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Long {
         if (durationMs <= 0L) return 0L
@@ -134,6 +139,11 @@ class MediaControlBridge(
     private var lastArtSignature: String? = null
     private var cachedAlbumArt: ImageBitmap? = null
     private var artDecodeJob: Job? = null
+
+    private var lastAppIconSignature: String? = null
+    private var cachedAppIcon: ImageBitmap? = null
+    private var cachedAppIconMono: Boolean = true
+    private var appIconDecodeJob: Job? = null
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) {
@@ -277,6 +287,9 @@ class MediaControlBridge(
         if (controller == null) {
             lastArtSignature = null
             cachedAlbumArt = null
+            lastAppIconSignature = null
+            cachedAppIcon = null
+            cachedAppIconMono = true
             _snapshot.value = MediaPlaybackSnapshot(hasNotificationAccess = true, hasActiveSession = false)
             return
         }
@@ -318,6 +331,24 @@ class MediaControlBridge(
             }
         }
 
+        val appIconSig = "$pkg|${controller.sessionToken.hashCode()}"
+        if (appIconSig != lastAppIconSignature) {
+            lastAppIconSignature = appIconSig
+            appIconDecodeJob?.cancel()
+            val token = controller.sessionToken
+            appIconDecodeJob = scope.launch {
+                val (decodedIcon, isMono) = decodeAppBadgeIcon(token, pkg)
+                if (lastAppIconSignature == appIconSig) {
+                    cachedAppIcon = decodedIcon
+                    cachedAppIconMono = isMono
+                    _snapshot.value = _snapshot.value.copy(
+                        appIcon = decodedIcon,
+                        appIconIsMonochrome = isMono,
+                    )
+                }
+            }
+        }
+
         _snapshot.value = MediaPlaybackSnapshot(
             hasNotificationAccess = true,
             hasActiveSession = true,
@@ -332,7 +363,59 @@ class MediaControlBridge(
             lastUpdateElapsedMs = updateElapsed,
             canSeek = canSeek,
             albumArt = cachedAlbumArt,
+            appIcon = cachedAppIcon,
+            appIconIsMonochrome = cachedAppIconMono,
         )
+    }
+
+    private suspend fun decodeAppBadgeIcon(
+        sessionToken: android.media.session.MediaSession.Token?,
+        packageName: String?,
+    ): Pair<ImageBitmap?, Boolean> = withContext(Dispatchers.Default) {
+        // Priority 1: Exact AOSP MediaStyle notification smallIcon (monochrome vector)
+        val notifIcon = QuietFlowMediaListenerService.activeInstance
+            ?.findMediaNotificationSmallIcon(sessionToken, packageName)
+        if (notifIcon != null) {
+            val drawable = runCatching { notifIcon.loadDrawable(appContext) }.getOrNull()
+            val bmp = drawable?.let { drawableToBitmap(it, 64) }
+            if (bmp != null) {
+                return@withContext bmp.asImageBitmap() to true
+            }
+        }
+
+        if (packageName.isNullOrBlank()) return@withContext null to true
+
+        // Priority 2: Android 13+ AdaptiveIconDrawable monochrome layer
+        val appDrawable = runCatching { appContext.packageManager.getApplicationIcon(packageName) }.getOrNull()
+        if (appDrawable != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                appDrawable is AdaptiveIconDrawable
+            ) {
+                val mono = appDrawable.monochrome
+                if (mono != null) {
+                    val bmp = drawableToBitmap(mono, 64)
+                    if (bmp != null) {
+                        return@withContext bmp.asImageBitmap() to true
+                    }
+                }
+            }
+            // Priority 3: Fallback to full-color app icon
+            val bmp = drawableToBitmap(appDrawable, 64)
+            if (bmp != null) {
+                return@withContext bmp.asImageBitmap() to false
+            }
+        }
+        null to true
+    }
+
+    private fun drawableToBitmap(drawable: Drawable, sizePx: Int): Bitmap? {
+        return runCatching {
+            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            bmp
+        }.getOrNull()
     }
 
     private suspend fun decodeArtworkBitmap(

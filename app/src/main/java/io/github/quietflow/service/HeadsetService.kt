@@ -29,6 +29,7 @@ import io.github.quietflow.R
 import io.github.quietflow.automation.AutomationManager
 import io.github.quietflow.automation.AutomationPreferences
 import io.github.quietflow.bluetooth.EdifierRfcommClient
+import io.github.quietflow.bluetooth.OfficialAppController
 import io.github.quietflow.latency.UltraLowLatencyController
 import io.github.quietflow.protocol.AckEvent
 import io.github.quietflow.protocol.AggressiveLatencyOptions
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Immutable
 data class NotificationPreferences(
@@ -96,6 +98,9 @@ class HeadsetService : Service() {
     private val _appearancePrefs = MutableStateFlow(AppearancePreferences())
     val appearancePrefs: StateFlow<AppearancePreferences> = _appearancePrefs.asStateFlow()
 
+    private val _yieldedToOfficial = MutableStateFlow(false)
+    val yieldedToOfficial: StateFlow<Boolean> = _yieldedToOfficial.asStateFlow()
+
     val headsetState: StateFlow<HeadsetState> get() = rfcommClient.state
     val ackEvents: SharedFlow<AckEvent> get() = rfcommClient.ackEvents
 
@@ -122,7 +127,9 @@ class HeadsetService : Service() {
 
             when (action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    serviceScope.launch { rfcommClient.connectIfNeeded(force = true) }
+                    if (!_yieldedToOfficial.value) {
+                        serviceScope.launch { rfcommClient.connectIfNeeded(force = true) }
+                    }
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     if (rfcommClient.state.value.btAddress == null ||
@@ -336,7 +343,7 @@ class HeadsetService : Service() {
 
             ACTION_RECONNECT -> reconnect()
         }
-        return START_STICKY
+        return if (_yieldedToOfficial.value) START_NOT_STICKY else START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -354,9 +361,79 @@ class HeadsetService : Service() {
     }
 
     fun reconnect() {
+        _yieldedToOfficial.value = false
         serviceScope.launch(Dispatchers.IO) {
             rfcommClient.connectIfNeeded(force = true)
         }
+    }
+
+    fun reprobeRootIfNeeded() {
+        if (headsetState.value.latencyBoost.rootAvailable != true) {
+            reprobeRoot()
+        }
+    }
+
+    fun takeOverFromOfficialApp(
+        onFeedback: (String) -> Unit,
+        onNeedManualStop: (String) -> Unit,
+    ) {
+        _yieldedToOfficial.value = false
+        serviceScope.launch(Dispatchers.IO) {
+            val installed = OfficialAppController.findInstalledOfficialPackages(applicationContext)
+            if (installed.isEmpty()) {
+                withContext(Dispatchers.Main.immediate) {
+                    onFeedback("未检测到官方应用，正在重连耳机…")
+                }
+                rfcommClient.connectIfNeeded(force = true)
+                return@launch
+            }
+            val hasRoot = latencyController.reprobeRootAvailability()
+            rfcommClient.updateState { state ->
+                val note = if (state.latencyBoost.enabled) {
+                    state.latencyBoost.statusNote
+                } else if (hasRoot) {
+                    "未开启（Root 调度已就绪）"
+                } else {
+                    "未开启"
+                }
+                state.copy(
+                    latencyBoost = state.latencyBoost.copy(
+                        rootAvailable = hasRoot,
+                        statusNote = note,
+                    ),
+                )
+            }
+            if (hasRoot) {
+                val stopped = OfficialAppController.forceStopOfficialAppsWithRoot(installed)
+                rfcommClient.disconnect()
+                rfcommClient.connectIfNeeded(force = true)
+                withContext(Dispatchers.Main.immediate) {
+                    onFeedback(
+                        if (stopped) "已强制结束官方应用后台，正在接管重连"
+                        else "已尝试停止官方应用，正在重连…",
+                    )
+                }
+            } else {
+                withContext(Dispatchers.Main.immediate) {
+                    onFeedback("未获取到 Root 权限，请在应用信息页手动强行停止")
+                    onNeedManualStop(installed.first())
+                }
+            }
+        }
+    }
+
+    fun yieldAndShutdown(launchOfficialPkg: String?, onComplete: () -> Unit) {
+        _yieldedToOfficial.value = true
+        rfcommClient.disconnect("已让出通道给官方应用")
+        if (isForegroundStarted) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            isForegroundStarted = false
+        }
+        stopSelf()
+        if (!launchOfficialPkg.isNullOrBlank()) {
+            OfficialAppController.launchOfficialApp(applicationContext, launchOfficialPkg)
+        }
+        onComplete()
     }
 
     fun refreshDynamicState() {
@@ -400,6 +477,15 @@ class HeadsetService : Service() {
     fun setShutdownTimer(timer: ShutdownTimer) {
         serviceScope.launch(Dispatchers.IO) {
             rfcommClient.setShutdownTimer(timer)
+        }
+    }
+
+    fun enterPairingMode(onResult: (Boolean) -> Unit) {
+        serviceScope.launch(Dispatchers.IO) {
+            val ok = rfcommClient.enterPairingMode()
+            withContext(Dispatchers.Main.immediate) {
+                onResult(ok)
+            }
         }
     }
 

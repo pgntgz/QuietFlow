@@ -10,7 +10,9 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,17 +38,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.quietflow.ui.layout.CardSize
 import kotlin.math.roundToInt
 
 private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
 
 @Composable
-fun MediaVolumeCard(modifier: Modifier = Modifier) {
+fun MediaVolumeCard(
+    cardSize: CardSize = CardSize.LARGE,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -117,33 +124,99 @@ fun MediaVolumeCard(modifier: Modifier = Modifier) {
         else -> Icons.AutoMirrored.Rounded.VolumeUp
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(24.dp),
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+    val toggleMute = {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val next = if (currentVolume > minVolume) {
+            lastNonZeroVolume = currentVolume
+            minVolume
+        } else {
+            lastNonZeroVolume.coerceIn(minVolume + 1, maxVolume)
+        }
+        currentVolume = next
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+    }
+
+    val onSliderChange: (Float) -> Unit = { raw ->
+        isDragging = true
+        val rounded = raw.roundToInt().coerceIn(minVolume, maxVolume)
+        if (rounded != currentVolume) {
+            currentVolume = rounded
+            if (rounded > minVolume) {
+                lastNonZeroVolume = rounded
+            }
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, rounded, 0)
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    when (cardSize) {
+        CardSize.SQUARE -> {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(26.dp),
+                modifier = modifier
+                    .fillMaxWidth()
+                    .height(184.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("媒体音量", style = MaterialTheme.typography.titleSmall)
+                        IconButton(
+                            onClick = toggleMute,
+                            modifier = Modifier.size(30.dp),
+                        ) {
+                            Icon(
+                                imageVector = volumeIcon,
+                                contentDescription = if (currentVolume <= minVolume) "取消静音" else "静音",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "$percent%",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold).merge(
+                            TextStyle(fontFeatureSettings = "tnum"),
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    Slider(
+                        value = currentVolume.coerceIn(minVolume, maxVolume).toFloat(),
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = { isDragging = false },
+                        valueRange = minVolume.toFloat()..maxVolume.toFloat(),
+                        steps = (maxVolume - minVolume - 1).coerceAtLeast(0),
+                    )
+                }
+            }
+        }
+
+        CardSize.COMPACT -> {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(22.dp),
+                modifier = modifier.fillMaxWidth(),
             ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     IconButton(
-                        onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            val next = if (currentVolume > minVolume) {
-                                lastNonZeroVolume = currentVolume
-                                minVolume
-                            } else {
-                                lastNonZeroVolume.coerceIn(minVolume + 1, maxVolume)
-                            }
-                            currentVolume = next
-                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                        },
+                        onClick = toggleMute,
                         modifier = Modifier.size(32.dp),
                     ) {
                         Icon(
@@ -153,38 +226,73 @@ fun MediaVolumeCard(modifier: Modifier = Modifier) {
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Text("媒体音量", style = MaterialTheme.typography.titleSmall)
+                    Slider(
+                        value = currentVolume.coerceIn(minVolume, maxVolume).toFloat(),
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = { isDragging = false },
+                        valueRange = minVolume.toFloat()..maxVolume.toFloat(),
+                        steps = (maxVolume - minVolume - 1).coerceAtLeast(0),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "$percent%",
+                        style = MaterialTheme.typography.labelLarge.merge(
+                            TextStyle(fontFeatureSettings = "tnum"),
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
-
-                Text(
-                    text = "$percent%",
-                    style = MaterialTheme.typography.labelLarge.merge(
-                        TextStyle(fontFeatureSettings = "tnum"),
-                    ),
-                    color = MaterialTheme.colorScheme.primary,
-                )
             }
+        }
 
-            Slider(
-                value = currentVolume.coerceIn(minVolume, maxVolume).toFloat(),
-                onValueChange = { raw ->
-                    isDragging = true
-                    val rounded = raw.roundToInt().coerceIn(minVolume, maxVolume)
-                    if (rounded != currentVolume) {
-                        currentVolume = rounded
-                        if (rounded > minVolume) {
-                            lastNonZeroVolume = rounded
+        CardSize.LARGE -> {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(24.dp),
+                modifier = modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = toggleMute,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = volumeIcon,
+                                    contentDescription = if (currentVolume <= minVolume) "取消静音" else "静音",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Text("媒体音量", style = MaterialTheme.typography.titleSmall)
                         }
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, rounded, 0)
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+
+                        Text(
+                            text = "$percent%",
+                            style = MaterialTheme.typography.labelLarge.merge(
+                                TextStyle(fontFeatureSettings = "tnum"),
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
-                },
-                onValueChangeFinished = {
-                    isDragging = false
-                },
-                valueRange = minVolume.toFloat()..maxVolume.toFloat(),
-                steps = (maxVolume - minVolume - 1).coerceAtLeast(0),
-            )
+
+                    Slider(
+                        value = currentVolume.coerceIn(minVolume, maxVolume).toFloat(),
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = { isDragging = false },
+                        valueRange = minVolume.toFloat()..maxVolume.toFloat(),
+                        steps = (maxVolume - minVolume - 1).coerceAtLeast(0),
+                    )
+                }
+            }
         }
     }
 }

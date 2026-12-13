@@ -6,7 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 @Immutable
 data class ReleaseUpdateInfo(
@@ -29,14 +32,90 @@ sealed interface UpdateCheckStatus {
 
 object UpdateChecker {
 
-    private const val LATEST_RELEASE_API =
-        "https://api.github.com/repos/pgntgz/QuietFlow/releases/latest"
+    private const val RELEASES_ATOM_URL = "https://github.com/pgntgz/QuietFlow/releases.atom"
+    private const val RELEASES_LATEST_URL = "https://github.com/pgntgz/QuietFlow/releases/latest"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/pgntgz/QuietFlow/releases/latest"
+    private const val RELEASE_TAG_BASE = "https://github.com/pgntgz/QuietFlow/releases/tag/"
+    private const val RELEASE_DL_BASE = "https://github.com/pgntgz/QuietFlow/releases/download/"
 
     suspend fun checkLatestRelease(): ReleaseUpdateInfo = withContext(Dispatchers.IO) {
+        val errors = mutableListOf<Throwable>()
+
+        // Tier 1: GitHub Releases Atom feed (no anonymous API rate limit)
+        runCatching { fetchFromAtomFeed() }
+            .onSuccess { return@withContext it }
+            .onFailure { errors.add(it) }
+
+        // Tier 2: GitHub web /releases/latest 302 redirect (no API rate limit)
+        runCatching { fetchFromRedirect() }
+            .onSuccess { return@withContext it }
+            .onFailure { errors.add(it) }
+
+        // Tier 3: GitHub REST API fallback
+        runCatching { fetchFromJsonApi() }
+            .onSuccess { return@withContext it }
+            .onFailure { errors.add(it) }
+
+        throw errors.firstOrNull() ?: IllegalStateException("检查更新失败")
+    }
+
+    private fun fetchFromAtomFeed(): ReleaseUpdateInfo {
         var conn: HttpURLConnection? = null
         try {
-            val url = URL(LATEST_RELEASE_API)
-            conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (URL(RELEASES_ATOM_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("Accept", "application/atom+xml, application/xml, text/xml")
+                setRequestProperty("User-Agent", "QuietFlow/${AppMeta.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw HttpStatusException(code, "Releases Feed HTTP $code")
+            }
+            val xml = conn.inputStream.bufferedReader().use { it.readText() }
+            return parseAtomFeed(xml, AppMeta.VERSION_NAME)
+                ?: throw IllegalStateException("未在发布订阅中找到有效版本")
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun fetchFromRedirect(): ReleaseUpdateInfo {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(RELEASES_LATEST_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "QuietFlow/${AppMeta.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location").orEmpty().trim()
+            if (code !in 300..399 || location.isEmpty()) {
+                throw HttpStatusException(code, "Releases 重定向 HTTP $code")
+            }
+            val tagName = extractTagFromRedirectUrl(location)
+                ?: throw IllegalStateException("无法解析版本标签")
+            val (_, remoteVerName) = parseTag(tagName)
+            return ReleaseUpdateInfo(
+                tagName = tagName,
+                remoteVersionName = remoteVerName,
+                hasUpdate = isRemoteNewer(tagName, AppMeta.VERSION_NAME),
+                releaseNotes = "",
+                htmlUrl = "$RELEASE_TAG_BASE$tagName",
+                apkDownloadUrl = "${RELEASE_DL_BASE}$tagName/QuietFlow-$tagName.apk",
+            )
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun fetchFromJsonApi(): ReleaseUpdateInfo {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 6000
                 readTimeout = 6000
@@ -45,7 +124,7 @@ object UpdateChecker {
             }
             val code = conn.responseCode
             if (code != HttpURLConnection.HTTP_OK) {
-                throw IllegalStateException("GitHub API 返回 HTTP $code")
+                throw HttpStatusException(code, "GitHub API HTTP $code")
             }
 
             val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -73,12 +152,10 @@ object UpdateChecker {
             }
 
             val (_, remoteVerName) = parseTag(tagName)
-            val newer = isRemoteNewer(tagName, AppMeta.VERSION_NAME)
-
-            ReleaseUpdateInfo(
+            return ReleaseUpdateInfo(
                 tagName = tagName,
                 remoteVersionName = remoteVerName,
-                hasUpdate = newer,
+                hasUpdate = isRemoteNewer(tagName, AppMeta.VERSION_NAME),
                 releaseNotes = notes,
                 htmlUrl = htmlUrl,
                 apkDownloadUrl = apkUrl,
@@ -87,6 +164,80 @@ object UpdateChecker {
             runCatching { conn?.disconnect() }
         }
     }
+
+    internal fun parseAtomFeed(
+        xml: String,
+        localVersionName: String = AppMeta.VERSION_NAME,
+    ): ReleaseUpdateInfo? {
+        val entryMatch = Regex("<entry>([\\s\\S]*?)</entry>").find(xml) ?: return null
+        val entry = entryMatch.groupValues[1]
+
+        val linkHref = Regex("<link[^>]*href=\"([^\"]*/releases/tag/[^\"]+)\"")
+            .find(entry)?.groupValues?.getOrNull(1)
+        val tagName = linkHref?.let { extractTagFromRedirectUrl(it) }
+            ?: Regex("<id>([^<]+)</id>").find(entry)?.groupValues?.getOrNull(1)
+                ?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+
+        val rawContent = Regex("<content[^>]*>([\\s\\S]*?)</content>")
+            .find(entry)?.groupValues?.getOrNull(1).orEmpty()
+        val notes = cleanAtomContent(rawContent)
+
+        val (_, remoteVerName) = parseTag(tagName)
+        return ReleaseUpdateInfo(
+            tagName = tagName,
+            remoteVersionName = remoteVerName,
+            hasUpdate = isRemoteNewer(tagName, localVersionName),
+            releaseNotes = notes,
+            htmlUrl = "$RELEASE_TAG_BASE$tagName",
+            apkDownloadUrl = "${RELEASE_DL_BASE}$tagName/QuietFlow-$tagName.apk",
+        )
+    }
+
+    internal fun extractTagFromRedirectUrl(location: String): String? {
+        val marker = "/releases/tag/"
+        val idx = location.indexOf(marker)
+        if (idx < 0) return null
+        return location.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim()
+            .takeIf { it.isNotEmpty() }
+    }
+
+    private fun cleanAtomContent(raw: String): String {
+        if (raw.isBlank()) return ""
+        val unescaped = raw
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+        return unescaped
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)</(p|li|h[1-6]|ul|div)>"), "\n")
+            .replace(Regex("(?i)<li[^>]*>"), "• ")
+            .replace(Regex("<[^>]+>"), "")
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    }
+
+    fun friendlyErrorMessage(err: Throwable): String {
+        return when (err) {
+            is UnknownHostException -> "无法解析 GitHub 域名，请检查网络或代理"
+            is SocketTimeoutException -> "连接 GitHub 超时"
+            is SSLException -> "安全连接失败"
+            is HttpStatusException -> when (err.code) {
+                403, 429 -> "GitHub 请求频率受限"
+                else -> "服务器返回 HTTP ${err.code}"
+            }
+            else -> err.message?.takeIf { it.isNotBlank() }?.take(48) ?: "网络不可用"
+        }
+    }
+
+    private class HttpStatusException(val code: Int, message: String) : IllegalStateException(message)
 
     /**
      * Parses tags such as "v0.1.1" -> (null, "0.1.1") or "2-0.1.1" -> (2, "0.1.1").
